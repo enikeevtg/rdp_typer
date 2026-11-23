@@ -171,10 +171,11 @@ enum Typist {
         Poster.modifier(KeyCode.option, down: false, flags: [])
     }
 
-    /// ⌃⌘U / ⌃⌘K — переключение режима клавиатуры Windows App. Шлём только
+    /// ⌃⌘U / ⌃⌘K — режим клавиатуры Windows App под способ набора. Шлём только
     /// клавишу с флагами, без нажатий самих модификаторов: если клиент не
     /// примет сочетание как команду меню, в сессию не уйдут Ctrl и Win.
-    static func modeShortcut(_ code: UInt16) {
+    static func modeShortcut(_ method: TypingMethod) {
+        let code = method == .unicode ? KeyCode.u : KeyCode.k
         Poster.tap(code, flags: [.maskControl, .maskCommand], holdMs: 10)
     }
 

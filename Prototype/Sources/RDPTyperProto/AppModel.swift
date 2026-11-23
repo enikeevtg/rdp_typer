@@ -23,6 +23,10 @@ final class AppModel {
     var useAltCodes = true
     /// Слать ё/`` ` `` кодом § (ISO) вместо `` ` ``.
     var graveISO = false
+    /// Перед набором включать в Windows App режим под способ набора, после —
+    /// возвращать `defaultMode`.
+    var autoMode = true
+    var defaultMode: TypingMethod = .unicode
     var sourceState: SourceState = .privateState
     var delayMs = 0
     var holdMs = 1
@@ -112,13 +116,6 @@ final class AppModel {
         activateTarget { [self] in start(text, label: "кнопка, поле", waitModifiers: false) }
     }
 
-    func sendModeShortcut(_ unicode: Bool) {
-        activateTarget { [self] in
-            Typist.modeShortcut(unicode ? KeyCode.u : KeyCode.k)
-            append("Отправлено \(unicode ? "⌃⌘U (Unicode)" : "⌃⌘K (Scancode)") в \(target?.localizedName ?? "?")")
-        }
-    }
-
     func stop() { stopFlag?.set("кнопка «Стоп»") }
 
     private func start(_ text: String, label: String, waitModifiers: Bool) {
@@ -132,6 +129,7 @@ final class AppModel {
         let timing = Timing(delayMs: delayMs, holdMs: holdMs, switchPauseMs: switchPauseMs)
         let combo = layoutSwitch
         Poster.state = sourceState
+        let mode = autoMode ? defaultMode : nil
         let flag = StopFlag()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         stopFlag = flag
@@ -142,6 +140,10 @@ final class AppModel {
 
         DispatchQueue.global(qos: .userInitiated).async {
             if waitModifiers { Typist.waitModifiersReleased() }
+            if mode != nil {
+                Typist.modeShortcut(settings.method)
+                sleep(ms: 200)
+            }
             DispatchQueue.main.sync {
                 self.watcher.start { reason in flag.set(reason) }
             }
@@ -155,22 +157,32 @@ final class AppModel {
                     self.statusBar.show(progress: percent)
                 }
             }
+            if let mode, mode != settings.method {
+                sleep(ms: 100)
+                Typist.modeShortcut(mode)
+            }
             DispatchQueue.main.async {
                 self.watcher.stop()
                 self.typing = false
                 self.typed = result.typedChars
                 self.statusBar.idle()
-                self.report(label: label, app: app, plan: plan, settings: settings, result: result)
+                self.report(label: label, app: app, plan: plan, settings: settings, mode: mode, result: result)
             }
         }
     }
 
-    private func report(label: String, app: String, plan: Plan, settings: PlanSettings, result: RunResult) {
+    private func report(
+        label: String, app: String, plan: Plan, settings: PlanSettings, mode: TypingMethod?, result: RunResult
+    ) {
         var line = "\(label) → \(app), \(settings.method.title): "
             + "\(result.typedChars)/\(result.totalChars) симв. за \(String(format: "%.1f", result.seconds)) с"
         if settings.method == .scancode {
             line += ", источник \(sourceState.title), переключений \(plan.layoutSwitches)"
             if result.switchedBack { line += ", раскладка возвращена" }
+        }
+        if let mode {
+            line += ", режим \(settings.method.title)"
+            if mode != settings.method { line += " → \(mode.title)" }
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }
         append(line)

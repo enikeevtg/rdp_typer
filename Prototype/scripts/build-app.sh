@@ -1,10 +1,10 @@
 #!/bin/zsh
 # Собирает «RDP Typer Proto.app» в Prototype/build.
 #
-# Подпись: по умолчанию ad-hoc (`-`) — тогда macOS сбрасывает разрешения после
-# каждой пересборки. Чтобы они сохранялись, создайте в Связке ключей
-# самоподписанный сертификат подписи кода и передайте его имя:
-#   SIGN_IDENTITY="RDP Typer Dev" scripts/build-app.sh
+# Подпись — самоподписанным сертификатом «RDP Typer Dev» (создаёт
+# scripts/make-cert.sh в корне репозитория): разрешения macOS привязаны к
+# сертификату и переживают пересборку. Без сертификата — ad-hoc, и разрешения
+# придётся выдавать после каждой сборки заново. Другое имя — SIGN_IDENTITY.
 set -euo pipefail
 cd "${0:A:h}/.."
 
@@ -36,5 +36,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-codesign --force --sign "${SIGN_IDENTITY:--}" "$APP"
+IDENTITY="${SIGN_IDENTITY:-RDP Typer Dev}"
+if ! security find-identity -p codesigning | grep -q "\"$IDENTITY\""; then
+    echo "Нет сертификата «$IDENTITY» — подпись ad-hoc, разрешения сбросятся." >&2
+    IDENTITY=-
+fi
+codesign --force --sign "$IDENTITY" "$APP"
 echo "Готово: $PWD/$APP"

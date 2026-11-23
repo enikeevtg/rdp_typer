@@ -10,6 +10,7 @@
 ## Прототип
 
 ```sh
+scripts/make-cert.sh                 # один раз: сертификат подписи «RDP Typer Dev»
 cd Prototype
 scripts/build-app.sh                 # → build/RDP Typer Proto.app
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
