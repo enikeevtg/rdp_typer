@@ -176,6 +176,33 @@ enum WindowLister {
         }
     }
 
+    /// Код результата чтения `AXWindows` — для диагностики пустого списка.
+    static func windowsError(pid: pid_t) -> AXError {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &value)
+    }
+
+    /// Окна всех рабочих столов по данным WindowServer. Заголовки отдаются
+    /// только с разрешением «Запись экрана» — без него `name` пустой.
+    static func serverWindows(pids: Set<pid_t>) -> [String] {
+        let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.compactMap { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid) else { return nil }
+            let number = info[kCGWindowNumber as String] as? Int ?? 0
+            let layer = info[kCGWindowLayer as String] as? Int ?? 0
+            let owner = info[kCGWindowOwnerName as String] as? String ?? "?"
+            let name = info[kCGWindowName as String] as? String
+            let onscreen = info[kCGWindowIsOnscreen as String] as? Bool ?? false
+            var size = "?"
+            if let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] {
+                size = "\(Int(bounds["Width"] ?? 0))×\(Int(bounds["Height"] ?? 0))"
+            }
+            return "#\(number) \(owner)[\(pid)] слой \(layer) \(size)"
+                + (onscreen ? " на экране" : "") + (name.map { " «\($0)»" } ?? "")
+        }
+    }
+
     static func windows(pid: pid_t) -> [Window] {
         let app = AXUIElementCreateApplication(pid)
         let elements: [AXUIElement] = axAttribute(app, kAXWindowsAttribute) ?? []

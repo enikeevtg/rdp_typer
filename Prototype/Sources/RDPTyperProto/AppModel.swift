@@ -122,7 +122,27 @@ final class AppModel {
         let windows = WindowLister.windows(pid: target.processIdentifier)
         let lines = windows.map(\.description)
         let bundle = target.bundleIdentifier ?? "?"
-        append("Окна «\(name)» [\(bundle)] (\(windows.count)):\n" + lines.joined(separator: "\n"))
+        let error = WindowLister.windowsError(pid: target.processIdentifier)
+        // Процессы того же производителя: окна сессий могут жить во
+        // вспомогательном процессе.
+        let prefix = bundle.split(separator: ".").prefix(3).joined(separator: ".")
+        let related = NSWorkspace.shared.runningApplications.filter {
+            $0.processIdentifier == target.processIdentifier
+                || ($0.bundleIdentifier ?? "").hasPrefix(prefix)
+        }
+        let processes = related.map {
+            "\($0.localizedName ?? "?") [\($0.bundleIdentifier ?? "?")] pid \($0.processIdentifier)"
+        }
+        let server = WindowLister.serverWindows(pids: Set(related.map(\.processIdentifier)))
+        let capture = CGPreflightScreenCaptureAccess() ? "есть" : "нет"
+        var report: [String] = []
+        report.append("Окна «\(name)» [\(bundle)]: Accessibility \(windows.count), код \(error.rawValue)")
+        report += lines
+        report.append("Процессы:")
+        report += processes
+        report.append("WindowServer (\(server.count), «Запись экрана»: \(capture)):")
+        report += server
+        append(report.joined(separator: "\n"))
     }
 
     /// Проверка: читается ли режим клавиатуры из меню окна-цели.
