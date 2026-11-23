@@ -31,6 +31,10 @@ struct Timing: Sendable {
     /// Пауза после переключения раскладки и после Alt-кода: Windows нужно
     /// время, чтобы сменить язык.
     var switchPauseMs: Int
+    /// Обходы потери первого символа в терминале (Scancode), для проверки.
+    var warmShift = false
+    var firstPauseMs = 0
+    var firstHoldMs = 0
 }
 
 struct RunResult: Sendable {
@@ -78,9 +82,37 @@ enum Poster {
 
     private static var source: CGEventSource? { sources[state] }
 
+    /// Журнал первых событий набора: включается `startTrace`, читается
+    /// `finishTrace`. Пишется только из потока набора.
+    nonisolated(unsafe) private static var trace: [String]?
+    nonisolated(unsafe) private static var traceStart = Date()
+    private static let traceLimit = 10
+
+    static func startTrace() {
+        trace = []
+        traceStart = Date()
+    }
+
+    static func finishTrace() -> [String] {
+        defer { trace = nil }
+        return trace ?? []
+    }
+
     private static func post(_ event: CGEvent?) {
         guard let event else { return }
         event.setIntegerValueField(.eventSourceUserData, value: eventMarker)
+        if var lines = trace, lines.count < traceLimit {
+            let type = switch event.type {
+            case .keyDown: "down"
+            case .keyUp: "up"
+            case .flagsChanged: "flags"
+            default: "\(event.type.rawValue)"
+            }
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            let ms = Int(Date().timeIntervalSince(traceStart) * 1000)
+            lines.append("+\(ms) мс \(type) код \(code) флаги 0x\(String(event.flags.rawValue, radix: 16))")
+            trace = lines
+        }
         event.post(tap: .cghidEventTap)
     }
 
@@ -201,11 +233,21 @@ enum Typist {
         let started = Date()
         var current = settings.startLayout
         var typed = 0
+        if timing.warmShift {
+            Poster.modifier(KeyCode.shift, down: true, flags: Mod.shift)
+            sleep(ms: max(timing.holdMs, 5))
+            Poster.modifier(KeyCode.shift, down: false, flags: [])
+            sleep(ms: 5)
+        }
+        sleep(ms: timing.firstPauseMs)
+        var firstKey = true
         for (i, step) in plan.steps.enumerated() {
             if stop.isSet { break }
             switch step {
             case .key(let key):
-                press(key, holdMs: timing.holdMs)
+                let hold = firstKey && timing.firstHoldMs > 0 ? timing.firstHoldMs : timing.holdMs
+                firstKey = false
+                press(key, holdMs: hold)
             case .unicode(let text):
                 Poster.unicode(text, holdMs: timing.holdMs)
             case .switchLayout(let to):

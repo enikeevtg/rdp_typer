@@ -28,6 +28,11 @@ final class AppModel {
     var autoMode = true
     var defaultMode: TypingMethod = .unicode
     var sourceState: SourceState = .privateState
+    /// Обходы потери первого символа (Scancode) и журнал первых событий.
+    var warmShift = false
+    var firstPauseMs = 0
+    var firstHoldMs = 0
+    var traceEvents = true
     var delayMs = 0
     var holdMs = 1
     var switchPauseMs = 60
@@ -126,7 +131,13 @@ final class AppModel {
             append("\(label): набирать нечего")
             return
         }
-        let timing = Timing(delayMs: delayMs, holdMs: holdMs, switchPauseMs: switchPauseMs)
+        var timing = Timing(delayMs: delayMs, holdMs: holdMs, switchPauseMs: switchPauseMs)
+        if settings.method == .scancode {
+            timing.warmShift = warmShift
+            timing.firstPauseMs = firstPauseMs
+            timing.firstHoldMs = firstHoldMs
+        }
+        let tracing = traceEvents
         let combo = layoutSwitch
         Poster.state = sourceState
         let mode = autoMode ? defaultMode : nil
@@ -149,6 +160,7 @@ final class AppModel {
                 self.watcher.start { reason in flag.set(reason) }
             }
             var lastShown = -1
+            if tracing { Poster.startTrace() }
             let result = Typist.run(plan, settings: settings, combo: combo, timing: timing, stop: flag) { done in
                 let percent = done * 100 / max(plan.charCount, 1)
                 guard percent != lastShown else { return }
@@ -166,7 +178,10 @@ final class AppModel {
                 self.typing = false
                 self.typed = result.typedChars
                 self.statusBar.idle()
+                let trace = Poster.finishTrace()
+                if !trace.isEmpty { self.append("Первые события:\n" + trace.joined(separator: "\n")) }
                 self.report(
+                    timing: timing,
                     label: label, app: app, plan: plan, settings: settings,
                     mode: mode, result: result
                 )
@@ -175,7 +190,7 @@ final class AppModel {
     }
 
     private func report(
-        label: String, app: String, plan: Plan, settings: PlanSettings,
+        timing: Timing, label: String, app: String, plan: Plan, settings: PlanSettings,
         mode: TypingMethod?, result: RunResult
     ) {
         var line = "\(label) → \(app), \(settings.method.title): "
@@ -187,6 +202,13 @@ final class AppModel {
         if let mode {
             line += ", режим \(settings.method.title)"
             if mode != settings.method { line += " → \(mode.title)" }
+        }
+        if settings.method == .scancode, timing.warmShift || timing.firstPauseMs > 0 || timing.firstHoldMs > 0 {
+            var tricks: [String] = []
+            if timing.warmShift { tricks.append("пустой Shift") }
+            if timing.firstPauseMs > 0 { tricks.append("пауза \(timing.firstPauseMs) мс") }
+            if timing.firstHoldMs > 0 { tricks.append("удержание первой \(timing.firstHoldMs) мс") }
+            line += ", обход: " + tricks.joined(separator: ", ")
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }
         append(line)
