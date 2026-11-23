@@ -27,6 +27,8 @@ final class AppModel {
     /// возвращать `defaultMode`.
     var autoMode = true
     var defaultMode: TypingMethod = .unicode
+    /// Пауза после ⌃⌘U/⌃⌘K: клиенту нужно время сменить режим.
+    var modePauseMs = 200
     var sourceState: SourceState = .privateState
     var delayMs = 0
     var holdMs = 1
@@ -130,6 +132,7 @@ final class AppModel {
         let combo = layoutSwitch
         Poster.state = sourceState
         let mode = autoMode ? defaultMode : nil
+        let modePause = modePauseMs
         let flag = StopFlag()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         stopFlag = flag
@@ -142,7 +145,7 @@ final class AppModel {
             if waitModifiers { Typist.waitModifiersReleased() }
             if mode != nil {
                 Typist.modeShortcut(settings.method)
-                sleep(ms: 200)
+                sleep(ms: modePause)
             }
             DispatchQueue.main.sync {
                 self.watcher.start { reason in flag.set(reason) }
@@ -166,13 +169,17 @@ final class AppModel {
                 self.typing = false
                 self.typed = result.typedChars
                 self.statusBar.idle()
-                self.report(label: label, app: app, plan: plan, settings: settings, mode: mode, result: result)
+                self.report(
+                    label: label, app: app, plan: plan, settings: settings,
+                    mode: mode, modePause: modePause, result: result
+                )
             }
         }
     }
 
     private func report(
-        label: String, app: String, plan: Plan, settings: PlanSettings, mode: TypingMethod?, result: RunResult
+        label: String, app: String, plan: Plan, settings: PlanSettings,
+        mode: TypingMethod?, modePause: Int, result: RunResult
     ) {
         var line = "\(label) → \(app), \(settings.method.title): "
             + "\(result.typedChars)/\(result.totalChars) симв. за \(String(format: "%.1f", result.seconds)) с"
@@ -181,7 +188,7 @@ final class AppModel {
             if result.switchedBack { line += ", раскладка возвращена" }
         }
         if let mode {
-            line += ", режим \(settings.method.title)"
+            line += ", режим \(settings.method.title) (пауза \(modePause) мс)"
             if mode != settings.method { line += " → \(mode.title)" }
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }

@@ -39,6 +39,7 @@ struct ContentView: View {
                     Picker("Режим после набора", selection: $model.defaultMode) {
                         ForEach(TypingMethod.allCases, id: \.self) { Text($0.title) }
                     }
+                    PauseStepper(title: "Пауза после смены режима", value: $model.modePauseMs, limit: 2000)
                 }
                 if model.method == .scancode {
                     Picker("Раскладка цели сейчас", selection: $model.startLayout) {
