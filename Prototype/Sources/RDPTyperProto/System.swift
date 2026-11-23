@@ -1,0 +1,103 @@
+// Связь с системой: глобальные сочетания (Carbon), остановка по
+// физическому вводу, разрешения.
+
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+/// Глобальные сочетания через `RegisterEventHotKey`: перехватывается ровно
+/// зарегистрированная комбинация, остальные клавиши идут как обычно.
+final class HotKeys {
+    static let shared = HotKeys()
+
+    private var handlers: [UInt32: () -> Void] = [:]
+    private var refs: [EventHotKeyRef] = []
+    private var installed = false
+
+    /// - Returns: `noErr` или код ошибки (например, сочетание уже занято).
+    func register(id: UInt32, keyCode: Int, modifiers: Int, handler: @escaping () -> Void) -> OSStatus {
+        installIfNeeded()
+        var ref: EventHotKeyRef?
+        let hotKeyID = EventHotKeyID(signature: OSType(0x5244_5054), id: id)
+        let status = RegisterEventHotKey(
+            UInt32(keyCode), UInt32(modifiers), hotKeyID, GetApplicationEventTarget(), 0, &ref
+        )
+        if status == noErr, let ref {
+            refs.append(ref)
+            handlers[id] = handler
+        }
+        return status
+    }
+
+    fileprivate func fire(_ id: UInt32) {
+        DispatchQueue.main.async { self.handlers[id]?() }
+    }
+
+    private func installIfNeeded() {
+        guard !installed else { return }
+        installed = true
+        var spec = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed)
+        )
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
+            var hotKeyID = EventHotKeyID()
+            GetEventParameter(
+                event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID
+            )
+            HotKeys.shared.fire(hotKeyID.id)
+            return noErr
+        }, 1, &spec, nil, nil)
+    }
+}
+
+/// Останавливает набор на любом физическом нажатии клавиши или клике.
+/// Свои события отличает по `eventSourceUserData`.
+final class StopWatcher {
+    private var monitors: [Any] = []
+
+    func start(onStop: @escaping (String) -> Void) {
+        stop()
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let check: (NSEvent) -> Void = { event in
+            let marker = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? -1
+            guard marker != eventMarker else { return }
+            let what = event.type == .keyDown ? "клавиша \(event.keyCode)" : "клик мыши"
+            onStop("\(what), userData=\(marker)")
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: check) {
+            monitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { check($0); return $0 }) {
+            monitors.append(local)
+        }
+    }
+
+    func stop() {
+        monitors.forEach(NSEvent.removeMonitor)
+        monitors.removeAll()
+    }
+}
+
+struct Permissions: Equatable {
+    /// Отправка событий (`CGEventPost`).
+    var post: Bool
+    /// Слежение за вводом (остановка по физическому нажатию).
+    var listen: Bool
+    /// «Универсальный доступ».
+    var accessibility: Bool
+
+    static func current() -> Permissions {
+        Permissions(
+            post: CGPreflightPostEventAccess(),
+            listen: CGPreflightListenEventAccess(),
+            accessibility: AXIsProcessTrusted()
+        )
+    }
+
+    static func request() {
+        _ = CGRequestPostEventAccess()
+        _ = CGRequestListenEventAccess()
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+}
