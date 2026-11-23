@@ -141,10 +141,9 @@ final class AppModel {
         DispatchQueue.global(qos: .userInitiated).async {
             if waitModifiers { Typist.waitModifiersReleased() }
             if mode != nil {
+                // Без паузы: ⌃⌘U и символы идут в одну очередь событий
+                // клиента и обрабатываются по порядку.
                 Typist.modeShortcut(settings.method)
-                // Клиенту нужно время сменить режим; длиннее не нужно —
-                // проверено до 1000 мс, на результат не влияет.
-                sleep(ms: 200)
             }
             DispatchQueue.main.sync {
                 self.watcher.start { reason in flag.set(reason) }
@@ -160,7 +159,6 @@ final class AppModel {
                 }
             }
             if let mode, mode != settings.method {
-                sleep(ms: 100)
                 Typist.modeShortcut(mode)
             }
             DispatchQueue.main.async {
