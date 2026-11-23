@@ -1,0 +1,216 @@
+// Модели данных приложения. Устройство — docs/design.md.
+
+import Foundation
+
+public enum Newline: String, Codable, CaseIterable, Sendable {
+    /// Перевод строки — Enter.
+    case enter
+    /// Перевод строки — ⇧Enter (чаты, где Enter отправляет сообщение).
+    case shiftEnter
+}
+
+/// Настройки чата.
+public struct ChatSettings: Codable, Hashable, Sendable {
+    public var newline: Newline
+    /// Убирать начальные отступы строк (для IDE с автоотступом).
+    public var stripIndent: Bool
+    /// Пауза между символами, мс.
+    public var delayMs: Int
+    /// Удержание клавиши между нажатием и отпусканием, мс.
+    public var holdMs: Int
+
+    public init(newline: Newline = .enter, stripIndent: Bool = false, delayMs: Int = 0, holdMs: Int = 1) {
+        self.newline = newline
+        self.stripIndent = stripIndent
+        self.delayMs = delayMs
+        self.holdMs = holdMs
+    }
+}
+
+/// Глобальное сочетание: код клавиши (kVK_*) и модификаторы Carbon.
+public struct HotKey: Codable, Hashable, Sendable {
+    public static let command: UInt32 = 0x0100
+    public static let shift: UInt32 = 0x0200
+    public static let option: UInt32 = 0x0800
+    public static let control: UInt32 = 0x1000
+
+    public var keyCode: UInt32
+    public var modifiers: UInt32
+
+    public init(keyCode: UInt32, modifiers: UInt32) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+    }
+}
+
+public enum HotKeyAction: String, Codable, CaseIterable, Sendable {
+    /// Набрать буфер обмена в текущее окно и сохранить в историю.
+    case typeClipboard
+    /// То же без сохранения: в истории — отметка.
+    case typeClipboardSecret
+}
+
+public struct HotKeyBindings: Codable, Hashable, Sendable {
+    public var typeClipboard: HotKey
+    public var typeClipboardSecret: HotKey
+
+    public init(
+        typeClipboard: HotKey = HotKey(keyCode: 9, modifiers: HotKey.control | HotKey.option | HotKey.command),
+        typeClipboardSecret: HotKey = HotKey(
+            keyCode: 9, modifiers: HotKey.control | HotKey.option | HotKey.command | HotKey.shift
+        )
+    ) {
+        self.typeClipboard = typeClipboard
+        self.typeClipboardSecret = typeClipboardSecret
+    }
+
+    public subscript(action: HotKeyAction) -> HotKey {
+        get {
+            switch action {
+            case .typeClipboard: typeClipboard
+            case .typeClipboardSecret: typeClipboardSecret
+            }
+        }
+        set {
+            switch action {
+            case .typeClipboard: typeClipboard = newValue
+            case .typeClipboardSecret: typeClipboardSecret = newValue
+            }
+        }
+    }
+}
+
+/// RDP-клиент: окна его сессий становятся чатами.
+public struct RDPClient: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { bundleID }
+    public var bundleID: String
+    public var name: String
+    /// Заголовки служебных окон — они не чаты.
+    public var serviceWindowTitles: [String]
+    /// Есть ли у клиента режимы клавиатуры (меню Keyboard Mode, ⌃⌘U/⌃⌘K).
+    public var hasKeyboardModes: Bool
+
+    public init(bundleID: String, name: String, serviceWindowTitles: [String], hasKeyboardModes: Bool) {
+        self.bundleID = bundleID
+        self.name = name
+        self.serviceWindowTitles = serviceWindowTitles
+        self.hasKeyboardModes = hasKeyboardModes
+    }
+
+    public static let windowsApp = RDPClient(
+        bundleID: "com.microsoft.rdc.macos",
+        name: "Windows App",
+        serviceWindowTitles: ["Connection Center", "Settings"],
+        hasKeyboardModes: true
+    )
+}
+
+/// Глобальные настройки.
+public struct GlobalSettings: Codable, Hashable, Sendable {
+    public var clients: [RDPClient]
+    /// Настройки первого чата клиента; следующие берут их у последнего чата
+    /// того же клиента.
+    public var defaultChatSettings: ChatSettings
+    public var hotKeys: HotKeyBindings
+    /// Перед набором включать в клиенте Unicode, после — вернуть исходный режим.
+    public var switchKeyboardMode: Bool
+    /// Сколько последних сообщений хранить на чат.
+    public var historyLimit: Int
+    /// Текст длиннее — только после подтверждения.
+    public var confirmThreshold: Int
+    /// Через сколько дней удалять неактивный чат с историей.
+    public var inactiveChatDays: Int
+    public var launchAtLogin: Bool
+
+    public init(
+        clients: [RDPClient] = [.windowsApp],
+        defaultChatSettings: ChatSettings = ChatSettings(),
+        hotKeys: HotKeyBindings = HotKeyBindings(),
+        switchKeyboardMode: Bool = true,
+        historyLimit: Int = 11,
+        confirmThreshold: Int = 2000,
+        inactiveChatDays: Int = 30,
+        launchAtLogin: Bool = true
+    ) {
+        self.clients = clients
+        self.defaultChatSettings = defaultChatSettings
+        self.hotKeys = hotKeys
+        self.switchKeyboardMode = switchKeyboardMode
+        self.historyLimit = historyLimit
+        self.confirmThreshold = confirmThreshold
+        self.inactiveChatDays = inactiveChatDays
+        self.launchAtLogin = launchAtLogin
+    }
+}
+
+public enum MessageSource: String, Codable, Sendable {
+    /// Поле ввода чата.
+    case field
+    /// Буфер обмена по сочетанию.
+    case clipboard
+}
+
+public enum DeliveryResult: Codable, Hashable, Sendable {
+    case finished
+    /// Остановлен пользователем после `typed` символов.
+    case stopped(typed: Int, reason: String)
+    case failed(String)
+}
+
+public struct Message: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var date: Date
+    /// nil — отправлено без сохранения, в истории только отметка.
+    public var text: String?
+    /// Длина в символах (графемах).
+    public var length: Int
+    public var source: MessageSource
+    public var result: DeliveryResult
+
+    public init(
+        id: UUID = UUID(), date: Date, text: String?, length: Int, source: MessageSource, result: DeliveryResult
+    ) {
+        self.id = id
+        self.date = date
+        self.text = text
+        self.length = length
+        self.source = source
+        self.result = result
+    }
+
+    public var isSecret: Bool { text == nil }
+}
+
+/// Чат — окно сессии RDP-клиента. Узнаётся по клиенту и заголовку окна.
+public struct Chat: Codable, Identifiable, Hashable, Sendable {
+    public var id: UUID
+    public var clientBundleID: String
+    public var title: String
+    public var settings: ChatSettings
+    public var pinned: Bool
+    /// Старые первыми.
+    public var messages: [Message]
+    public var lastSentAt: Date?
+    /// Когда окно чата последний раз было открыто — для удаления неактивных.
+    public var lastSeenAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        clientBundleID: String,
+        title: String,
+        settings: ChatSettings,
+        pinned: Bool = false,
+        messages: [Message] = [],
+        lastSentAt: Date? = nil,
+        lastSeenAt: Date
+    ) {
+        self.id = id
+        self.clientBundleID = clientBundleID
+        self.title = title
+        self.settings = settings
+        self.pinned = pinned
+        self.messages = messages
+        self.lastSentAt = lastSentAt
+        self.lastSeenAt = lastSeenAt
+    }
+}
