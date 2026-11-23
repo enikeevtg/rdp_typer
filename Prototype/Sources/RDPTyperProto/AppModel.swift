@@ -23,8 +23,9 @@ final class AppModel {
     var useAltCodes = true
     /// Слать ё/`` ` `` кодом § (ISO) вместо `` ` ``.
     var graveISO = false
-    var delayMs = 15
-    var holdMs = 2
+    var sourceState: SourceState = .privateState
+    var delayMs = 0
+    var holdMs = 1
     var switchPauseMs = 60
     /// Пауза после активации окна-цели перед набором.
     var activatePauseMs = 400
@@ -130,6 +131,7 @@ final class AppModel {
         }
         let timing = Timing(delayMs: delayMs, holdMs: holdMs, switchPauseMs: switchPauseMs)
         let combo = layoutSwitch
+        Poster.state = sourceState
         let flag = StopFlag()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         stopFlag = flag
@@ -167,7 +169,7 @@ final class AppModel {
         var line = "\(label) → \(app), \(settings.method.title): "
             + "\(result.typedChars)/\(result.totalChars) симв. за \(String(format: "%.1f", result.seconds)) с"
         if settings.method == .scancode {
-            line += ", переключений \(plan.layoutSwitches)"
+            line += ", источник \(sourceState.title), переключений \(plan.layoutSwitches)"
             if result.switchedBack { line += ", раскладка возвращена" }
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }

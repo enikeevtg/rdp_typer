@@ -47,14 +47,17 @@ struct ContentView: View {
                     }
                     Toggle("Alt-коды для символов вне раскладок", isOn: $model.useAltCodes)
                     Toggle("Слать ё/` кодом § (ISO, код 10) вместо ` (код 50)", isOn: $model.graveISO)
+                    Picker("Состояние модификаторов у источника", selection: $model.sourceState) {
+                        ForEach(SourceState.allCases, id: \.self) { Text($0.title) }
+                    }
                 }
             }
             Section("Скорость") {
-                Stepper("Пауза между символами: \(model.delayMs) мс", value: $model.delayMs, in: 0...500, step: 5)
-                Stepper("Удержание клавиши: \(model.holdMs) мс", value: $model.holdMs, in: 0...100)
+                PauseStepper(title: "Пауза между символами", value: $model.delayMs, limit: 500)
+                PauseStepper(title: "Удержание клавиши", value: $model.holdMs, limit: 100)
                 if model.method == .scancode {
-                    Stepper("Пауза после смены раскладки и Alt-кода: \(model.switchPauseMs) мс",
-                            value: $model.switchPauseMs, in: 0...1000, step: 10)
+                    PauseStepper(title: "Пауза после смены раскладки и Alt-кода",
+                                 value: $model.switchPauseMs, limit: 1000)
                 }
                 Stepper("Пауза после активации окна: \(model.activatePauseMs) мс",
                         value: $model.activatePauseMs, in: 100...3000, step: 100)
@@ -126,6 +129,21 @@ struct ContentView: View {
         case .altCode(let code): "Alt+\(code)"
         case .replaced(let with): "замена на «\(with)»"
         case .skipped: "пропуск"
+        }
+    }
+}
+
+/// Паузы: до 5 мс шаг 1 мс, дальше 5 мс.
+struct PauseStepper: View {
+    let title: String
+    @Binding var value: Int
+    let limit: Int
+
+    var body: some View {
+        Stepper("\(title): \(value) мс") {
+            value = min(value < 5 ? value + 1 : value + 5, limit)
+        } onDecrement: {
+            value = max(value <= 5 ? value - 1 : value - 5, 0)
         }
     }
 }

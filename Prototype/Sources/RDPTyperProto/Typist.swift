@@ -42,12 +42,41 @@ struct RunResult: Sendable {
     var switchedBack: Bool
 }
 
+/// Модификаторы с битами левой клавиши (NX_DEVICEL…KEYMASK) — так их
+/// помечает физическая клавиатура.
+enum Mod {
+    static let shift = CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x02)
+    static let control = CGEventFlags(rawValue: CGEventFlags.maskControl.rawValue | 0x01)
+    static let alt = CGEventFlags(rawValue: CGEventFlags.maskAlternate.rawValue | 0x20)
+    static let command = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08)
+}
+
+/// Чьё состояние модификаторов у источника событий. `privateState` — только
+/// наши события; `hidSystemState` — общее с физической клавиатурой
+/// (если клиент читает модификаторы из состояния системы, а не из событий).
+enum SourceState: String, CaseIterable, Sendable {
+    case privateState
+    case hidSystem
+
+    var title: String { self == .privateState ? "собственное" : "HID-система" }
+}
+
 enum Poster {
-    private static let source: CGEventSource? = {
-        let source = CGEventSource(stateID: .privateState)
-        source?.userData = eventMarker
-        return source
+    nonisolated(unsafe) static var state: SourceState = .privateState
+
+    private static let sources: [SourceState: CGEventSource] = {
+        var sources: [SourceState: CGEventSource] = [:]
+        for (key, id) in [(SourceState.privateState, CGEventSourceStateID.privateState),
+                          (.hidSystem, .hidSystemState)] {
+            if let source = CGEventSource(stateID: id) {
+                source.userData = eventMarker
+                sources[key] = source
+            }
+        }
+        return sources
     }()
+
+    private static var source: CGEventSource? { sources[state] }
 
     private static func post(_ event: CGEvent?) {
         guard let event else { return }
@@ -57,6 +86,16 @@ enum Poster {
 
     static func key(_ code: UInt16, down: Bool, flags: CGEventFlags = []) {
         let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        event?.flags = flags
+        post(event)
+    }
+
+    /// Модификатор — событием flagsChanged, как от клавиатуры: Windows App в
+    /// режиме Scancode следит за модификаторами по ним, флаги на обычном
+    /// нажатии не учитывает. `flags` — состояние после события.
+    static func modifier(_ code: UInt16, down: Bool, flags: CGEventFlags) {
+        let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+        event?.type = .flagsChanged
         event?.flags = flags
         post(event)
     }
@@ -91,9 +130,9 @@ func sleep(ms: Int) {
 enum Typist {
     static func press(_ key: Key, holdMs: Int) {
         if key.shift {
-            Poster.key(KeyCode.shift, down: true, flags: .maskShift)
-            Poster.tap(key.code, flags: .maskShift, holdMs: holdMs)
-            Poster.key(KeyCode.shift, down: false)
+            Poster.modifier(KeyCode.shift, down: true, flags: Mod.shift)
+            Poster.tap(key.code, flags: Mod.shift, holdMs: holdMs)
+            Poster.modifier(KeyCode.shift, down: false, flags: [])
         } else {
             Poster.tap(key.code, holdMs: holdMs)
         }
@@ -102,34 +141,34 @@ enum Typist {
     static func switchLayout(_ combo: LayoutSwitch, holdMs: Int) {
         switch combo {
         case .altShift:
-            Poster.key(KeyCode.option, down: true, flags: .maskAlternate)
-            Poster.key(KeyCode.shift, down: true, flags: [.maskAlternate, .maskShift])
+            Poster.modifier(KeyCode.option, down: true, flags: Mod.alt)
+            Poster.modifier(KeyCode.shift, down: true, flags: Mod.alt.union(Mod.shift))
             sleep(ms: max(holdMs, 10))
-            Poster.key(KeyCode.shift, down: false, flags: .maskAlternate)
-            Poster.key(KeyCode.option, down: false)
+            Poster.modifier(KeyCode.shift, down: false, flags: Mod.alt)
+            Poster.modifier(KeyCode.option, down: false, flags: [])
         case .ctrlShift:
-            Poster.key(KeyCode.control, down: true, flags: .maskControl)
-            Poster.key(KeyCode.shift, down: true, flags: [.maskControl, .maskShift])
+            Poster.modifier(KeyCode.control, down: true, flags: Mod.control)
+            Poster.modifier(KeyCode.shift, down: true, flags: Mod.control.union(Mod.shift))
             sleep(ms: max(holdMs, 10))
-            Poster.key(KeyCode.shift, down: false, flags: .maskControl)
-            Poster.key(KeyCode.control, down: false)
+            Poster.modifier(KeyCode.shift, down: false, flags: Mod.control)
+            Poster.modifier(KeyCode.control, down: false, flags: [])
         case .winSpace:
-            Poster.key(KeyCode.command, down: true, flags: .maskCommand)
-            Poster.tap(KeyCode.space, flags: .maskCommand, holdMs: max(holdMs, 10))
-            Poster.key(KeyCode.command, down: false)
+            Poster.modifier(KeyCode.command, down: true, flags: Mod.command)
+            Poster.tap(KeyCode.space, flags: Mod.command, holdMs: max(holdMs, 10))
+            Poster.modifier(KeyCode.command, down: false, flags: [])
         }
     }
 
     /// Alt + 0nnn на цифровой клавиатуре.
     static func altCode(_ digits: String, holdMs: Int) {
-        let flags: CGEventFlags = [.maskAlternate, .maskNumericPad]
-        Poster.key(KeyCode.option, down: true, flags: .maskAlternate)
+        let flags = Mod.alt.union(.maskNumericPad)
+        Poster.modifier(KeyCode.option, down: true, flags: Mod.alt)
         for digit in digits {
             guard let d = digit.wholeNumberValue else { continue }
             Poster.tap(KeyCode.keypad[d], flags: flags, holdMs: max(holdMs, 5))
             sleep(ms: 5)
         }
-        Poster.key(KeyCode.option, down: false)
+        Poster.modifier(KeyCode.option, down: false, flags: [])
     }
 
     /// ⌃⌘U / ⌃⌘K — переключение режима клавиатуры Windows App. Шлём только

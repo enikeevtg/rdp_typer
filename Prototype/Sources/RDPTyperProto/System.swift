@@ -58,11 +58,20 @@ final class StopWatcher {
 
     func start(onStop: @escaping (String) -> Void) {
         stop()
-        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask: NSEvent.EventTypeMask = [
+            .keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+        ]
+        let modifiers: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
         let check: (NSEvent) -> Void = { event in
             let marker = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? -1
             guard marker != eventMarker else { return }
-            let what = event.type == .keyDown ? "клавиша \(event.keyCode)" : "клик мыши"
+            // Модификатор останавливает при нажатии, отпускание пропускаем.
+            if event.type == .flagsChanged, event.modifierFlags.intersection(modifiers).isEmpty { return }
+            let what = switch event.type {
+            case .keyDown: "клавиша \(event.keyCode)"
+            case .flagsChanged: "модификатор \(event.keyCode)"
+            default: "клик мыши"
+            }
             onStop("\(what), userData=\(marker)")
         }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: check) {
