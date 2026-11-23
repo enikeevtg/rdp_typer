@@ -58,15 +58,6 @@ struct ContentView: View {
                     }
                 }
             }
-            if model.method == .scancode {
-                Section("Обход потери первого символа") {
-                    Toggle("Пустое нажатие Shift перед текстом", isOn: $model.warmShift)
-                    PauseStepper(title: "Пауза перед первым символом", value: $model.firstPauseMs, limit: 2000)
-                    PauseStepper(title: "Удержание первой клавиши (0 — как у всех)",
-                                 value: $model.firstHoldMs, limit: 1000)
-                    Toggle("Журнал первых событий", isOn: $model.traceEvents)
-                }
-            }
             Section("Скорость") {
                 PauseStepper(title: "Пауза между символами", value: $model.delayMs, limit: 500)
                 PauseStepper(title: "Удержание клавиши", value: $model.holdMs, limit: 100)
@@ -88,6 +79,8 @@ struct ContentView: View {
                         Button("Стоп") { model.stop() }
                     }
                 }
+                Button("Прочитать режим клавиатуры «\(name)»") { model.readKeyboardMode() }
+                    .disabled(model.target == nil)
                 ForEach(model.hotKeyStatus, id: \.self) { Text($0).font(.caption) }
                 Text("Цель — последнее активное приложение до этого окна. Сочетания набирают туда, где курсор сейчас.")
                     .font(.caption).foregroundStyle(.secondary)

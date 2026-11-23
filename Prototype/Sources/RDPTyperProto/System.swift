@@ -4,6 +4,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import TyperCore
 
 /// Глобальные сочетания через `RegisterEventHotKey`: перехватывается ровно
 /// зарегистрированная комбинация, остальные клавиши идут как обычно.
@@ -108,5 +109,47 @@ struct Permissions: Equatable {
         _ = CGRequestPostEventAccess()
         _ = CGRequestListenEventAccess()
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+}
+
+/// Режим клавиатуры Windows App — по отметке в его меню (Connections →
+/// Keyboard Mode). Меню читается через Accessibility, не открываясь.
+enum KeyboardModeReader {
+    struct Item {
+        var title: String
+        var marked: Bool
+    }
+
+    /// Пункты меню, в названии которых есть «Unicode» или «Scancode».
+    static func items(pid: pid_t) -> [Item] {
+        let app = AXUIElementCreateApplication(pid)
+        guard let bar: AXUIElement = attribute(app, kAXMenuBarAttribute) else { return [] }
+        var found: [Item] = []
+        walk(bar, depth: 0, into: &found)
+        return found
+    }
+
+    static func mode(_ items: [Item]) -> TypingMethod? {
+        guard let marked = items.first(where: \.marked) else { return nil }
+        if marked.title.localizedCaseInsensitiveContains("unicode") { return .unicode }
+        if marked.title.localizedCaseInsensitiveContains("scancode") { return .scancode }
+        return nil
+    }
+
+    private static func walk(_ element: AXUIElement, depth: Int, into found: inout [Item]) {
+        guard depth < 6 else { return }
+        if let title: String = attribute(element, kAXTitleAttribute),
+           title.localizedCaseInsensitiveContains("unicode") || title.localizedCaseInsensitiveContains("scancode") {
+            let mark: String? = attribute(element, "AXMenuItemMarkChar")
+            found.append(Item(title: title, marked: !(mark ?? "").isEmpty))
+        }
+        let children: [AXUIElement] = attribute(element, kAXChildrenAttribute) ?? []
+        for child in children { walk(child, depth: depth + 1, into: &found) }
+    }
+
+    private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+        return value as? T
     }
 }
