@@ -1,0 +1,218 @@
+// Хранилище чатов: сопоставление с открытыми окнами, порядок списка, история.
+// Правила — docs/design.md, разделы «Как пользоваться» и «История».
+
+import Foundation
+
+@MainActor
+public final class ChatStore: ChatStoring {
+    /// Все чаты в порядке создания.
+    public private(set) var chats: [Chat]
+
+    private let fileURL: URL?
+    /// Окно, к которому чат привязан в этом сеансе. В файл не пишется.
+    private var bindings: [UUID: WindowRef] = [:]
+    /// Сессия чата по последнему `sync`; нет записи — чат неактивен.
+    private var sessions: [UUID: SessionWindow] = [:]
+    /// Когда последний раз писали файл из-за одного лишь `lastSeenAt`.
+    private var lastTouchSave: Date?
+
+    /// Чтобы не писать файл при каждом опросе окон, изменение одного
+    /// `lastSeenAt` сохраняется не чаще раза в эту паузу, секунд.
+    static let touchSaveInterval: TimeInterval = 60
+
+    /// `fileURL` nil — только в памяти. Битый файл переименовывается в
+    /// `<имя>.broken`, список начинается пустым.
+    public init(fileURL: URL?) {
+        self.fileURL = fileURL
+        if let fileURL, let loaded = JSONFile.load([Chat].self, from: fileURL) {
+            chats = loaded
+        } else {
+            chats = []
+        }
+    }
+
+    // MARK: Список
+
+    public var rows: [ChatRow] {
+        chats.sorted(by: Self.isOrderedBefore(active: { self.sessions[$0.id] != nil }))
+            .map { ChatRow(chat: $0, session: sessions[$0.id]) }
+    }
+
+    private static func isOrderedBefore(active: @escaping (Chat) -> Bool) -> (Chat, Chat) -> Bool {
+        { a, b in
+            if a.pinned != b.pinned { return a.pinned }
+            let activeA = active(a), activeB = active(b)
+            if activeA != activeB { return activeA }
+            switch (a.lastSentAt, b.lastSentAt) {
+            case let (x?, y?) where x != y: return x > y
+            case (.some, .none): return true
+            case (.none, .some): return false
+            default: break
+            }
+            switch a.title.localizedStandardCompare(b.title) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return a.id.uuidString < b.id.uuidString
+            }
+        }
+    }
+
+    public func row(for session: SessionWindow) -> ChatRow? {
+        let active = chats.filter { sessions[$0.id] != nil }
+        if let window = session.window,
+            let chat = active.first(where: { sessions[$0.id]?.window == window })
+        {
+            return ChatRow(chat: chat, session: sessions[chat.id])
+        }
+        let chat = active.first {
+            // Чат, привязанный к другому окну, чужой, даже если заголовки совпали.
+            $0.clientBundleID == session.clientBundleID && $0.title == session.title
+                && (session.window == nil || sessions[$0.id]?.window == nil)
+        }
+        return chat.map { ChatRow(chat: $0, session: sessions[$0.id]) }
+    }
+
+    // MARK: Сведение с окнами
+
+    public func sync(sessions open: [SessionWindow], settings: GlobalSettings, now: Date) {
+        let before = chats
+        // Настройки новых чатов берутся по состоянию до этого sync: после него
+        // у всех активных lastSeenAt одинаков и «последнего» не выбрать.
+        let snapshot = chats
+        var claimed: [UUID: SessionWindow] = [:]
+        var matched = Set<Int>()
+
+        // 1. Окно, к которому чат уже привязан; заголовок мог измениться.
+        for (i, session) in open.enumerated() {
+            guard let window = session.window,
+                let index = chats.firstIndex(where: { bindings[$0.id] == window && claimed[$0.id] == nil })
+            else { continue }
+            claimed[chats[index].id] = session
+            matched.insert(i)
+            chats[index].title = session.title
+        }
+
+        // 2. Тот же клиент и заголовок, чат ещё не занят другой открытой сессией.
+        for (i, session) in open.enumerated() where !matched.contains(i) {
+            guard
+                let index = chats.firstIndex(where: {
+                    claimed[$0.id] == nil && $0.clientBundleID == session.clientBundleID && $0.title == session.title
+                })
+            else { continue }
+            claimed[chats[index].id] = session
+            matched.insert(i)
+        }
+
+        // 3. Новый чат: настройки последнего чата клиента или по умолчанию.
+        for (i, session) in open.enumerated() where !matched.contains(i) {
+            let chat = Chat(
+                clientBundleID: session.clientBundleID,
+                title: session.title,
+                settings: Self.inheritedSettings(for: session.clientBundleID, in: snapshot, defaults: settings),
+                lastSeenAt: now
+            )
+            chats.append(chat)
+            claimed[chat.id] = session
+        }
+
+        for index in chats.indices where claimed[chats[index].id] != nil {
+            chats[index].lastSeenAt = now
+        }
+
+        // Привязки и сессии — только у открытых окон.
+        bindings = claimed.compactMapValues(\.window)
+        sessions = claimed
+
+        // Неактивные: пустые — сразу, с историей — через inactiveChatDays.
+        let limit = TimeInterval(settings.inactiveChatDays) * 86_400
+        chats.removeAll { chat in
+            guard claimed[chat.id] == nil else { return false }
+            return chat.messages.isEmpty || now.timeIntervalSince(chat.lastSeenAt) > limit
+        }
+
+        persistAfterSync(before: before, now: now)
+    }
+
+    /// Настройки последнего по `max(lastSentAt, lastSeenAt)` чата клиента. При
+    /// равенстве — тот, у кого позже отправка, затем позже созданный.
+    private static func inheritedSettings(
+        for client: String, in chats: [Chat], defaults: GlobalSettings
+    ) -> ChatSettings {
+        func key(_ chat: Chat) -> Date { max(chat.lastSentAt ?? .distantPast, chat.lastSeenAt) }
+        var best: Chat?
+        for chat in chats where chat.clientBundleID == client {
+            guard let current = best else { best = chat; continue }
+            let (a, b) = (key(chat), key(current))
+            if a > b || (a == b && (chat.lastSentAt ?? .distantPast) >= (current.lastSentAt ?? .distantPast)) {
+                best = chat
+            }
+        }
+        return best?.settings ?? defaults.defaultChatSettings
+    }
+
+    private func persistAfterSync(before: [Chat], now: Date) {
+        guard fileURL != nil, before != chats else { return }
+        func stripped(_ list: [Chat]) -> [Chat] {
+            list.map {
+                var chat = $0
+                chat.lastSeenAt = .distantPast
+                return chat
+            }
+        }
+        if stripped(before) != stripped(chats) {
+            save()
+            lastTouchSave = now
+        } else if lastTouchSave.map({ now.timeIntervalSince($0) >= Self.touchSaveInterval }) ?? true {
+            save()
+            lastTouchSave = now
+        }
+    }
+
+    // MARK: Изменения
+
+    public func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
+        chats[index].messages.append(message)
+        // Хотя бы одно сообщение остаётся всегда: иначе отметка пропала бы сразу.
+        let keep = max(limit, 1)
+        if chats[index].messages.count > keep {
+            chats[index].messages.removeFirst(chats[index].messages.count - keep)
+        }
+        chats[index].lastSentAt = message.date
+        chats[index].lastSeenAt = now
+        save()
+    }
+
+    public func deleteMessage(_ messageID: UUID, in chatID: UUID) {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }),
+            chats[index].messages.contains(where: { $0.id == messageID })
+        else { return }
+        chats[index].messages.removeAll { $0.id == messageID }
+        save()
+    }
+
+    public func deleteChat(_ chatID: UUID) {
+        guard chats.contains(where: { $0.id == chatID }) else { return }
+        chats.removeAll { $0.id == chatID }
+        bindings[chatID] = nil
+        sessions[chatID] = nil
+        save()
+    }
+
+    public func setPinned(_ pinned: Bool, chatID: UUID) {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
+        chats[index].pinned = pinned
+        save()
+    }
+
+    public func updateSettings(_ settings: ChatSettings, chatID: UUID) {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
+        chats[index].settings = settings
+        save()
+    }
+
+    private func save() {
+        guard let fileURL else { return }
+        JSONFile.save(chats, to: fileURL)
+    }
+}

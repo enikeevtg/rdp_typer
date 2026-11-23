@@ -1,0 +1,102 @@
+import Foundation
+import Testing
+
+@testable import TyperKit
+
+@MainActor
+struct PersistenceTests {
+    @Test func chatsSurviveReload() throws {
+        let url = tempFile()
+        let first = ChatStore(fileURL: url)
+        first.sync(sessions: [session("A", 1), session("B", 2)], settings: defaults, now: t(0))
+        let a = first.rows.first { $0.chat.title == "A" }!.id
+        let secret = message(nil, at: t(3))
+        first.append(message("привет 👨‍👩‍👧", at: t(2)), to: a, limit: 11, now: t(2))
+        first.append(secret, to: a, limit: 11, now: t(3))
+        first.setPinned(true, chatID: a)
+        first.updateSettings(ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 5, holdMs: 2), chatID: a)
+
+        let second = ChatStore(fileURL: url)
+        #expect(second.chats == first.chats)
+        // После перезапуска окна не привязаны: все чаты неактивны, привязка — по заголовку.
+        #expect(second.rows.allSatisfy { !$0.isActive })
+        second.sync(sessions: [session("A", 40)], settings: defaults, now: t(100))
+        #expect(second.rows.first { $0.id == a }?.isActive == true)
+        #expect(second.rows.first { $0.id == a }!.chat.messages.count == 2)
+    }
+
+    @Test func fileUsesISO8601Dates() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(0))
+        let text = try String(contentsOf: url, encoding: .utf8)
+        #expect(text.contains("2023-11-14T22:13:20"))
+    }
+
+    @Test func everyChangeIsWritten() {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(0))
+        let id = store.rows[0].id
+        func reloaded() -> Chat? { ChatStore(fileURL: url).chats.first }
+        #expect(reloaded()?.pinned == false)
+        store.setPinned(true, chatID: id)
+        #expect(reloaded()?.pinned == true)
+        let m = message()
+        store.append(m, to: id, limit: 3, now: t(1))
+        #expect(reloaded()?.messages == [m])
+        store.deleteMessage(m.id, in: id)
+        #expect(reloaded()?.messages.isEmpty == true)
+        store.deleteChat(id)
+        #expect(ChatStore(fileURL: url).chats.isEmpty)
+    }
+
+    @Test func syncThatOnlyTouchesLastSeenIsThrottled() {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(0))
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(5))
+        #expect(ChatStore(fileURL: url).chats[0].lastSeenAt == t(0))
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(61))
+        #expect(ChatStore(fileURL: url).chats[0].lastSeenAt == t(61))
+    }
+
+    @Test func brokenChatsFileIsMovedAside() throws {
+        let url = tempFile()
+        try "{ это не json".write(to: url, atomically: true, encoding: .utf8)
+        let store = ChatStore(fileURL: url)
+        #expect(store.chats.isEmpty)
+        let broken = url.deletingLastPathComponent().appendingPathComponent("chats.json.broken")
+        #expect(FileManager.default.fileExists(atPath: broken.path))
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(try String(contentsOf: broken, encoding: .utf8) == "{ это не json")
+        // Новый список пишется в чистый файл.
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t())
+        #expect(ChatStore(fileURL: url).chats.count == 1)
+    }
+
+    @Test func missingFileGivesEmptyList() {
+        #expect(ChatStore(fileURL: tempFile()).chats.isEmpty)
+    }
+
+    @Test func memoryOnlyStoreWritesNothing() {
+        let store = ChatStore(fileURL: nil)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t())
+        #expect(store.rows.count == 1)
+    }
+
+    @Test func chatDecodesWithMissingKeys() throws {
+        let json = #"[{"clientBundleID":"app","title":"Старый"}]"#
+        let chats = try JSONFile.makeDecoder().decode([Chat].self, from: Data(json.utf8))
+        #expect(chats.count == 1)
+        #expect(chats[0].title == "Старый")
+        #expect(chats[0].settings == ChatSettings())
+        #expect(chats[0].messages.isEmpty && !chats[0].pinned && chats[0].lastSentAt == nil)
+    }
+
+    @Test func datesWithoutFractionDecode() throws {
+        let json = #"[{"clientBundleID":"app","title":"A","lastSeenAt":"2023-11-14T22:13:20Z"}]"#
+        let chats = try JSONFile.makeDecoder().decode([Chat].self, from: Data(json.utf8))
+        #expect(chats[0].lastSeenAt == t(0))
+    }
+}

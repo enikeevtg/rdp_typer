@@ -214,3 +214,70 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
         self.lastSeenAt = lastSeenAt
     }
 }
+
+// MARK: - Устойчивое декодирование
+// Поле, которого нет в старом файле, берётся по умолчанию. Кодирование —
+// синтезированное.
+
+extension ChatSettings {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ChatSettings()
+        newline = try c.decodeIfPresent(Newline.self, forKey: .newline) ?? d.newline
+        stripIndent = try c.decodeIfPresent(Bool.self, forKey: .stripIndent) ?? d.stripIndent
+        delayMs = try c.decodeIfPresent(Int.self, forKey: .delayMs) ?? d.delayMs
+        holdMs = try c.decodeIfPresent(Int.self, forKey: .holdMs) ?? d.holdMs
+    }
+}
+
+extension HotKeyBindings {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = HotKeyBindings()
+        typeClipboard = try c.decodeIfPresent(HotKey.self, forKey: .typeClipboard) ?? d.typeClipboard
+        typeClipboardSecret =
+            try c.decodeIfPresent(HotKey.self, forKey: .typeClipboardSecret) ?? d.typeClipboardSecret
+    }
+}
+
+extension RDPClient {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundleID = try c.decodeIfPresent(String.self, forKey: .bundleID) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? bundleID
+        serviceWindowTitles = try c.decodeIfPresent([String].self, forKey: .serviceWindowTitles) ?? []
+        hasKeyboardModes =
+            try c.decodeIfPresent(Bool.self, forKey: .hasKeyboardModes) ?? (bundleID == RDPClient.windowsApp.bundleID)
+    }
+}
+
+extension GlobalSettings {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = GlobalSettings()
+        clients = try c.decodeIfPresent([RDPClient].self, forKey: .clients) ?? d.clients
+        defaultChatSettings =
+            try c.decodeIfPresent(ChatSettings.self, forKey: .defaultChatSettings) ?? d.defaultChatSettings
+        hotKeys = try c.decodeIfPresent(HotKeyBindings.self, forKey: .hotKeys) ?? d.hotKeys
+        switchKeyboardMode = try c.decodeIfPresent(Bool.self, forKey: .switchKeyboardMode) ?? d.switchKeyboardMode
+        historyLimit = try c.decodeIfPresent(Int.self, forKey: .historyLimit) ?? d.historyLimit
+        confirmThreshold = try c.decodeIfPresent(Int.self, forKey: .confirmThreshold) ?? d.confirmThreshold
+        inactiveChatDays = try c.decodeIfPresent(Int.self, forKey: .inactiveChatDays) ?? d.inactiveChatDays
+        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+    }
+}
+
+extension Chat {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        clientBundleID = try c.decodeIfPresent(String.self, forKey: .clientBundleID) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        settings = try c.decodeIfPresent(ChatSettings.self, forKey: .settings) ?? ChatSettings()
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        messages = try c.decodeIfPresent([Message].self, forKey: .messages) ?? []
+        lastSentAt = try c.decodeIfPresent(Date.self, forKey: .lastSentAt)
+        // Нет даты — считаем чат только что виденным, чтобы не удалить историю.
+        lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt) ?? Date()
+    }
+}
