@@ -152,3 +152,31 @@ Scancode, цель — PowerShell, отправка кнопкой «Набра�
 
 Ещё записать: в чём открыт PowerShell — Windows Terminal или классическое
 окно консоли; для опыта A скопировать из журнала блок «Первые события».
+
+Результат прогона 4: дело не в первом символе. В PowerShell при Scancode
+пропадает часть заглавных кириллических букв: `ЙЦУКЕНГШЩЗХЪЁФЫВАПРОЛДЖЭЯЧСМИТЬБЮ`
+→ `ЦУШЩХЪФЫСТ`. Латинские заглавные доходят, в Блокноте доходит всё, Unicode
+набирает всё. Набор пропавших — без закономерности по клавишам.
+
+Похоже на известную ошибку PSReadLine: при русской раскладке часть заглавных
+букв, набранных с Shift, не доходит
+([PSReadLine](https://lightrun.com/answers/powershell-psreadline-win7-cyrillic-input-with-shift-partially-does-not-work),
+[Microsoft Q&A](https://learn.microsoft.com/en-sg/answers/questions/1180984/when-i-enter-some-capital-cyrillic-letters-in-powe)).
+
+## Прогон 5: виноват ли PSReadLine
+
+1. Windows App в Scancode, раскладка Windows — RU. Набрать
+   `ЙЦУКЕНГШЩЗХЪЁФЫВАПРОЛДЖЭЯЧСМИТЬБЮ` **вручную** на клавиатуре Mac в
+   PowerShell. Пропадают те же буквы — ошибка на стороне Windows, не
+   прототипа.
+2. В PowerShell: `Get-Module PSReadLine` — записать версию.
+3. `Remove-Module PSReadLine` и набрать прототипом ещё раз. Доходят все —
+   виноват PSReadLine.
+4. То же в `cmd`.
+
+| Шаг | Результат |
+|---|---|
+| 1. Вручную в PowerShell | |
+| 2. Версия PSReadLine | |
+| 3. Прототипом без PSReadLine | |
+| 4. Прототипом в cmd | |
