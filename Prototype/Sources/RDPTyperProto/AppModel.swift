@@ -27,8 +27,6 @@ final class AppModel {
     /// возвращать `defaultMode`.
     var autoMode = true
     var defaultMode: TypingMethod = .unicode
-    /// Пауза после ⌃⌘U/⌃⌘K: клиенту нужно время сменить режим.
-    var modePauseMs = 200
     var sourceState: SourceState = .privateState
     var delayMs = 0
     var holdMs = 1
@@ -132,7 +130,6 @@ final class AppModel {
         let combo = layoutSwitch
         Poster.state = sourceState
         let mode = autoMode ? defaultMode : nil
-        let modePause = modePauseMs
         let flag = StopFlag()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         stopFlag = flag
@@ -145,7 +142,9 @@ final class AppModel {
             if waitModifiers { Typist.waitModifiersReleased() }
             if mode != nil {
                 Typist.modeShortcut(settings.method)
-                sleep(ms: modePause)
+                // Клиенту нужно время сменить режим; длиннее не нужно —
+                // проверено до 1000 мс, на результат не влияет.
+                sleep(ms: 200)
             }
             DispatchQueue.main.sync {
                 self.watcher.start { reason in flag.set(reason) }
@@ -171,7 +170,7 @@ final class AppModel {
                 self.statusBar.idle()
                 self.report(
                     label: label, app: app, plan: plan, settings: settings,
-                    mode: mode, modePause: modePause, result: result
+                    mode: mode, result: result
                 )
             }
         }
@@ -179,7 +178,7 @@ final class AppModel {
 
     private func report(
         label: String, app: String, plan: Plan, settings: PlanSettings,
-        mode: TypingMethod?, modePause: Int, result: RunResult
+        mode: TypingMethod?, result: RunResult
     ) {
         var line = "\(label) → \(app), \(settings.method.title): "
             + "\(result.typedChars)/\(result.totalChars) симв. за \(String(format: "%.1f", result.seconds)) с"
@@ -188,7 +187,7 @@ final class AppModel {
             if result.switchedBack { line += ", раскладка возвращена" }
         }
         if let mode {
-            line += ", режим \(settings.method.title) (пауза \(modePause) мс)"
+            line += ", режим \(settings.method.title)"
             if mode != settings.method { line += " → \(mode.title)" }
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }
