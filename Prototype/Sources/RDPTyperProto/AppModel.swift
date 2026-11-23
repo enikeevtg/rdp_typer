@@ -66,6 +66,7 @@ final class AppModel {
             NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
         }
         trackTarget()
+        trackWindows()
         registerHotKeys()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.permissions = Permissions.current() }
@@ -134,26 +135,50 @@ final class AppModel {
         append("Меню «Окно» у «\(name)»:\n" + lines.joined(separator: "\n"))
     }
 
-    /// Выводит окно вперёд через меню «Окно» и активирует приложение — macOS
+    /// Окна клиента, запомненные, пока пользователь в них работал.
+    private let tracker = WindowTracker()
+    private(set) var knownWindows: [WindowTracker.Known] = []
+
+    /// Раз в секунду: если впереди окно-цель, запомнить его окна.
+    private func trackWindows() {
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let target = self.target,
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier
+                else { return }
+                if self.tracker.remember(pid: target.processIdentifier) {
+                    self.knownWindows = self.tracker.known
+                }
+            }
+        }
+    }
+
+    /// Поднимает запомненное окно и активирует приложение — macOS
     /// переключается на рабочий стол окна. `then` — после паузы активации.
-    func raise(_ item: WindowMenu.Item, then: (() -> Void)? = nil) {
-        guard let target else { return }
-        let result = WindowMenu.press(item)
+    func raise(_ window: WindowTracker.Known, then: (() -> Void)? = nil) {
+        guard let target = NSRunningApplication(processIdentifier: window.pid) else {
+            append("Приложение окна «\(window.title)» закрыто")
+            return
+        }
+        let result = WindowTracker.raise(window)
         guard result == .success else {
-            append("Пункт «\(item.title)» не нажался: код \(result.rawValue)")
+            append("Окно «\(window.title)» не поднялось: код \(result.rawValue)")
             return
         }
         NSApp.yieldActivation(to: target)
         target.activate()
         let pause = activatePauseMs
+        let pid = target.processIdentifier
         Task {
             try? await Task.sleep(for: .milliseconds(pause))
-            if let then { then() } else { append("Поднято окно «\(item.title)»") }
+            let focused = WindowTracker.isFocused(window, pid: pid)
+            append("Поднято «\(window.title)»: в фокусе \(focused ? "оно" : "другое окно")")
+            if focused { then?() }
         }
     }
 
-    func typeField(into item: WindowMenu.Item) {
-        raise(item) { [self] in start(text, label: "меню «Окно», «\(item.title)»", waitModifiers: false) }
+    func typeField(into window: WindowTracker.Known) {
+        raise(window) { [self] in start(text, label: "окно «\(window.title)»", waitModifiers: false) }
     }
 
     /// Окна цели через Accessibility: как отличить окна сессий от прочих.

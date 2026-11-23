@@ -83,20 +83,21 @@ struct ContentView: View {
                 Text("Цель — последнее активное приложение до этого окна. Сочетания набирают туда, где курсор сейчас.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Окна через меню «Окно»") {
+            Section("Окна цели") {
                 Button("Прочитать меню «Окно» у «\(model.target?.localizedName ?? "—")»") {
                     model.readWindowMenu()
                 }
                 .disabled(model.target == nil)
-                ForEach(model.windowItems.filter { !$0.title.isEmpty }) { item in
+                Text("Запомненные окна — те, в которых вы работали, пока открыт прототип:")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(model.knownWindows) { window in
                     HStack {
-                        Text(item.title + (item.marked ? " ✓" : "")).lineLimit(1)
+                        Text("\(window.id). «\(window.title)»").lineLimit(1)
                         Spacer()
-                        Button("Поднять") { model.raise(item) }
-                        Button("Набрать поле") { model.typeField(into: item) }
+                        Button("Поднять") { model.raise(window) }
+                        Button("Набрать поле") { model.typeField(into: window) }
                             .disabled(model.typing)
                     }
-                    .disabled(!item.enabled)
                 }
             }
             Section("Журнал") {

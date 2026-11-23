@@ -225,8 +225,9 @@ enum WindowLister {
 }
 
 /// Окна приложения по его меню «Окно»: там перечислены окна всех рабочих
-/// столов, а `AXWindows` отдаёт только окна текущего. Нажатие пункта выводит
-/// окно вперёд; активация приложения после этого переключает рабочий стол.
+/// столов, а `AXWindows` отдаёт только окна текущего. Только чтение: нажатие
+/// пункта закрытого меню через Accessibility открывает меню у клиента и
+/// оставляет его висеть, перехватывая ввод (прогон 8).
 enum WindowMenu {
     struct Item: Identifiable {
         let id: Int
@@ -260,8 +261,60 @@ enum WindowMenu {
         }
         return (titles, items)
     }
+}
 
-    static func press(_ item: Item) -> AXError {
-        AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+/// Запоминает окна клиента, пока пользователь в них работает: `AXWindows`
+/// не отдаёт окна других рабочих столов, но полученная однажды ссылка на окно
+/// остаётся рабочей и позволяет поднять его откуда угодно.
+final class WindowTracker {
+    struct Known: Identifiable {
+        let id: Int
+        let pid: pid_t
+        var title: String
+        var element: AXUIElement
+        var seen: Date
+    }
+
+    private(set) var known: [Known] = []
+    private var nextID = 0
+
+    /// Добавляет сфокусированное окно и окна текущего рабочего стола.
+    /// - Returns: изменился ли список.
+    @discardableResult
+    func remember(pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        var elements: [AXUIElement] = axAttribute(app, kAXWindowsAttribute) ?? []
+        if let focused: AXUIElement = axAttribute(app, kAXFocusedWindowAttribute) {
+            elements.append(focused)
+        }
+        var changed = false
+        for element in elements {
+            let title: String = axAttribute(element, kAXTitleAttribute) ?? ""
+            if let i = known.firstIndex(where: { CFEqual($0.element, element) }) {
+                if known[i].title != title { known[i].title = title; changed = true }
+                known[i].seen = Date()
+            } else {
+                known.append(Known(id: nextID, pid: pid, title: title, element: element, seen: Date()))
+                nextID += 1
+                changed = true
+            }
+        }
+        // Закрытые окна: ссылка больше не отвечает.
+        let before = known.count
+        known.removeAll { (axAttribute($0.element, kAXRoleAttribute) as String?) == nil }
+        return changed || known.count != before
+    }
+
+    /// Поднимает окно и делает его главным; рабочий стол переключится, когда
+    /// приложение активируют.
+    static func raise(_ window: Known) -> AXError {
+        AXUIElementSetAttributeValue(window.element, kAXMainAttribute as CFString, kCFBooleanTrue)
+        return AXUIElementPerformAction(window.element, kAXRaiseAction as CFString)
+    }
+
+    static func isFocused(_ window: Known, pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        guard let focused: AXUIElement = axAttribute(app, kAXFocusedWindowAttribute) else { return false }
+        return CFEqual(focused, window.element)
     }
 }
