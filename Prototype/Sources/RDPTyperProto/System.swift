@@ -318,3 +318,30 @@ final class WindowTracker {
         return CFEqual(focused, window.element)
     }
 }
+
+/// Выход из зависшего меню клиента: `AXCancel` на пунктах строки меню и их
+/// меню, затем Esc прямо в процесс.
+enum MenuRescue {
+    static func cancel(pid: pid_t) -> [String] {
+        var log: [String] = []
+        let app = AXUIElementCreateApplication(pid)
+        guard let bar: AXUIElement = axAttribute(app, kAXMenuBarAttribute) else {
+            return ["строка меню не прочиталась"]
+        }
+        for item in (axAttribute(bar, kAXChildrenAttribute) as [AXUIElement]?) ?? [] {
+            let title: String = axAttribute(item, kAXTitleAttribute) ?? ""
+            for menu in (axAttribute(item, kAXChildrenAttribute) as [AXUIElement]?) ?? [] {
+                let result = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+                if result == .success { log.append("«\(title)»: меню отменено") }
+            }
+            let result = AXUIElementPerformAction(item, kAXCancelAction as CFString)
+            if result == .success { log.append("«\(title)»: пункт отменён") }
+        }
+        let source = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            CGEvent(keyboardEventSource: source, virtualKey: 53, keyDown: down)?.postToPid(pid)
+        }
+        log.append("Esc отправлен в процесс")
+        return log
+    }
+}

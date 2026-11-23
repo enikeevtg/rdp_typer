@@ -135,6 +135,15 @@ final class AppModel {
         append("Меню «Окно» у «\(name)»:\n" + lines.joined(separator: "\n"))
     }
 
+    func rescueWindowsApp() {
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.microsoft.rdc.macos")
+        guard let app = apps.first else {
+            append("Windows App не запущена")
+            return
+        }
+        append("Закрытие меню Windows App:\n" + MenuRescue.cancel(pid: app.processIdentifier).joined(separator: "\n"))
+    }
+
     /// Окна клиента, запомненные, пока пользователь в них работал.
     private let tracker = WindowTracker()
     private(set) var knownWindows: [WindowTracker.Known] = []

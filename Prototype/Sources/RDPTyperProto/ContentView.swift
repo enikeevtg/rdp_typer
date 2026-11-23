@@ -84,6 +84,7 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Окна цели") {
+                Button("Закрыть зависшее меню Windows App") { model.rescueWindowsApp() }
                 Button("Прочитать меню «Окно» у «\(model.target?.localizedName ?? "—")»") {
                     model.readWindowMenu()
                 }
