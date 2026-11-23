@@ -35,11 +35,6 @@ struct ContentView: View {
                 }
                 Toggle("Без начальных отступов", isOn: $model.stripIndent)
                 Toggle("Переключать режим клавиатуры Windows App перед набором", isOn: $model.autoMode)
-                if model.autoMode {
-                    Picker("Режим после набора", selection: $model.defaultMode) {
-                        ForEach(TypingMethod.allCases, id: \.self) { Text($0.title) }
-                    }
-                }
                 if model.method == .scancode {
                     Picker("Раскладка цели сейчас", selection: $model.startLayout) {
                         ForEach(RemoteLayout.allCases, id: \.self) { Text($0.title) }
@@ -79,8 +74,11 @@ struct ContentView: View {
                         Button("Стоп") { model.stop() }
                     }
                 }
-                Button("Прочитать режим клавиатуры «\(name)»") { model.readKeyboardMode() }
-                    .disabled(model.target == nil)
+                HStack {
+                    Button("Прочитать режим клавиатуры «\(name)»") { model.readKeyboardMode() }
+                    Button("Показать окна «\(name)»") { model.listWindows() }
+                }
+                .disabled(model.target == nil)
                 ForEach(model.hotKeyStatus, id: \.self) { Text($0).font(.caption) }
                 Text("Цель — последнее активное приложение до этого окна. Сочетания набирают туда, где курсор сейчас.")
                     .font(.caption).foregroundStyle(.secondary)

@@ -123,7 +123,7 @@ enum KeyboardModeReader {
     /// Пункты меню, в названии которых есть «Unicode» или «Scancode».
     static func items(pid: pid_t) -> [Item] {
         let app = AXUIElementCreateApplication(pid)
-        guard let bar: AXUIElement = attribute(app, kAXMenuBarAttribute) else { return [] }
+        guard let bar: AXUIElement = axAttribute(app, kAXMenuBarAttribute) else { return [] }
         var found: [Item] = []
         walk(bar, depth: 0, into: &found)
         return found
@@ -138,18 +138,61 @@ enum KeyboardModeReader {
 
     private static func walk(_ element: AXUIElement, depth: Int, into found: inout [Item]) {
         guard depth < 6 else { return }
-        if let title: String = attribute(element, kAXTitleAttribute),
+        if let title: String = axAttribute(element, kAXTitleAttribute),
            title.localizedCaseInsensitiveContains("unicode") || title.localizedCaseInsensitiveContains("scancode") {
-            let mark: String? = attribute(element, "AXMenuItemMarkChar")
+            let mark: String? = axAttribute(element, "AXMenuItemMarkChar")
             found.append(Item(title: title, marked: !(mark ?? "").isEmpty))
         }
-        let children: [AXUIElement] = attribute(element, kAXChildrenAttribute) ?? []
+        let children: [AXUIElement] = axAttribute(element, kAXChildrenAttribute) ?? []
         for child in children { walk(child, depth: depth + 1, into: &found) }
     }
 
-    private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
-        return value as? T
+}
+
+func axAttribute<T>(_ element: AXUIElement, _ name: String) -> T? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value as? T
+}
+
+/// Окна приложения через Accessibility — для выбора, какие из них чаты.
+enum WindowLister {
+    struct Window: CustomStringConvertible {
+        var title: String
+        var role: String
+        var subrole: String
+        var size: CGSize
+        var minimized: Bool
+        var main: Bool
+        var fullScreen: Bool
+
+        var description: String {
+            var flags: [String] = []
+            if main { flags.append("главное") }
+            if minimized { flags.append("свёрнуто") }
+            if fullScreen { flags.append("на весь экран") }
+            let size = "\(Int(self.size.width))×\(Int(self.size.height))"
+            return "«\(title)» \(role)/\(subrole) \(size) \(flags.joined(separator: ", "))"
+        }
+    }
+
+    static func windows(pid: pid_t) -> [Window] {
+        let app = AXUIElementCreateApplication(pid)
+        let elements: [AXUIElement] = axAttribute(app, kAXWindowsAttribute) ?? []
+        return elements.map { element in
+            var size = CGSize.zero
+            if let value: AXValue = axAttribute(element, kAXSizeAttribute) {
+                AXValueGetValue(value, .cgSize, &size)
+            }
+            return Window(
+                title: axAttribute(element, kAXTitleAttribute) ?? "",
+                role: axAttribute(element, kAXRoleAttribute) ?? "?",
+                subrole: axAttribute(element, kAXSubroleAttribute) ?? "?",
+                size: size,
+                minimized: axAttribute(element, kAXMinimizedAttribute) ?? false,
+                main: axAttribute(element, kAXMainAttribute) ?? false,
+                fullScreen: axAttribute(element, "AXFullScreen") ?? false
+            )
+        }
     }
 }

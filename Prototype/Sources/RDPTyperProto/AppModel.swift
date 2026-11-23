@@ -24,9 +24,8 @@ final class AppModel {
     /// Слать ё/`` ` `` кодом § (ISO) вместо `` ` ``.
     var graveISO = false
     /// Перед набором включать в Windows App режим под способ набора, после —
-    /// возвращать `defaultMode`.
+    /// возвращать исходный, прочитанный из меню клиента.
     var autoMode = true
-    var defaultMode: TypingMethod = .scancode
     var sourceState: SourceState = .privateState
     var delayMs = 0
     var holdMs = 1
@@ -116,6 +115,16 @@ final class AppModel {
         activateTarget { [self] in start(text, label: "кнопка, поле", waitModifiers: false) }
     }
 
+    /// Окна цели через Accessibility: как отличить окна сессий от прочих.
+    func listWindows() {
+        guard let target else { return }
+        let name = target.localizedName ?? "?"
+        let windows = WindowLister.windows(pid: target.processIdentifier)
+        let lines = windows.map(\.description)
+        let bundle = target.bundleIdentifier ?? "?"
+        append("Окна «\(name)» [\(bundle)] (\(windows.count)):\n" + lines.joined(separator: "\n"))
+    }
+
     /// Проверка: читается ли режим клавиатуры из меню окна-цели.
     func readKeyboardMode() {
         guard let target else { return }
@@ -145,7 +154,14 @@ final class AppModel {
         let timing = Timing(delayMs: delayMs, holdMs: holdMs, switchPauseMs: switchPauseMs)
         let combo = layoutSwitch
         Poster.state = sourceState
-        let mode = autoMode ? defaultMode : nil
+        // Исходный режим — из меню клиента. Нет пунктов режима (не Windows
+        // App) — не переключаем.
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let original: TypingMethod? = autoMode
+            ? pid.flatMap { KeyboardModeReader.mode(KeyboardModeReader.items(pid: $0)) }
+            : nil
+        let switchMode = original.map { $0 != settings.method } ?? false
+        let auto = autoMode
         let flag = StopFlag()
         let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         stopFlag = flag
@@ -156,7 +172,7 @@ final class AppModel {
 
         DispatchQueue.global(qos: .userInitiated).async {
             if waitModifiers { Typist.waitModifiersReleased() }
-            if mode != nil {
+            if switchMode {
                 // Без паузы: ⌃⌘U и символы идут в одну очередь событий
                 // клиента и обрабатываются по порядку.
                 Typist.modeShortcut(settings.method)
@@ -174,8 +190,8 @@ final class AppModel {
                     self.statusBar.show(progress: percent)
                 }
             }
-            if let mode, mode != settings.method {
-                Typist.modeShortcut(mode)
+            if switchMode, let original {
+                Typist.modeShortcut(original)
             }
             DispatchQueue.main.async {
                 self.watcher.stop()
@@ -184,7 +200,7 @@ final class AppModel {
                 self.statusBar.idle()
                 self.report(
                     label: label, app: app, plan: plan, settings: settings,
-                    mode: mode, result: result
+                    original: original, autoMode: auto, result: result
                 )
             }
         }
@@ -192,7 +208,7 @@ final class AppModel {
 
     private func report(
         label: String, app: String, plan: Plan, settings: PlanSettings,
-        mode: TypingMethod?, result: RunResult
+        original: TypingMethod?, autoMode: Bool, result: RunResult
     ) {
         var line = "\(label) → \(app), \(settings.method.title): "
             + "\(result.typedChars)/\(result.totalChars) симв. за \(String(format: "%.1f", result.seconds)) с"
@@ -200,9 +216,14 @@ final class AppModel {
             line += ", источник \(sourceState.title), переключений \(plan.layoutSwitches)"
             if result.switchedBack { line += ", раскладка возвращена" }
         }
-        if let mode {
-            line += ", режим \(settings.method.title)"
-            if mode != settings.method { line += " → \(mode.title)" }
+        if autoMode {
+            if let original {
+                line += original == settings.method
+                    ? ", режим уже \(original.title)"
+                    : ", режим \(original.title) → \(settings.method.title) → \(original.title)"
+            } else {
+                line += ", режим не прочитан — не переключали"
+            }
         }
         if let reason = result.stopReason { line += ". Остановлен: \(reason)" }
         append(line)
