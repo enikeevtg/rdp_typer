@@ -83,6 +83,22 @@ struct ContentView: View {
                 Text("Цель — последнее активное приложение до этого окна. Сочетания набирают туда, где курсор сейчас.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Окна через меню «Окно»") {
+                Button("Прочитать меню «Окно» у «\(model.target?.localizedName ?? "—")»") {
+                    model.readWindowMenu()
+                }
+                .disabled(model.target == nil)
+                ForEach(model.windowItems.filter { !$0.title.isEmpty }) { item in
+                    HStack {
+                        Text(item.title + (item.marked ? " ✓" : "")).lineLimit(1)
+                        Spacer()
+                        Button("Поднять") { model.raise(item) }
+                        Button("Набрать поле") { model.typeField(into: item) }
+                            .disabled(model.typing)
+                    }
+                    .disabled(!item.enabled)
+                }
+            }
             Section("Журнал") {
                 if model.log.isEmpty {
                     Text("Пока пусто").foregroundStyle(.secondary)

@@ -115,6 +115,47 @@ final class AppModel {
         activateTarget { [self] in start(text, label: "кнопка, поле", waitModifiers: false) }
     }
 
+    /// Пункты меню «Окно» цели: окна всех рабочих столов.
+    private(set) var windowItems: [WindowMenu.Item] = []
+
+    func readWindowMenu() {
+        guard let target else { return }
+        let (top, items) = WindowMenu.read(pid: target.processIdentifier)
+        windowItems = items
+        let name = target.localizedName ?? "?"
+        guard !items.isEmpty else {
+            append("Меню «Окно» у «\(name)» не найдено. Меню: \(top.joined(separator: ", "))")
+            return
+        }
+        let lines = items.map { item in
+            let title = item.title.isEmpty ? "— разделитель —" : "«\(item.title)»"
+            return "\(item.id). \(title)\(item.marked ? " ✓" : "")\(item.enabled ? "" : " (недоступен)")"
+        }
+        append("Меню «Окно» у «\(name)»:\n" + lines.joined(separator: "\n"))
+    }
+
+    /// Выводит окно вперёд через меню «Окно» и активирует приложение — macOS
+    /// переключается на рабочий стол окна. `then` — после паузы активации.
+    func raise(_ item: WindowMenu.Item, then: (() -> Void)? = nil) {
+        guard let target else { return }
+        let result = WindowMenu.press(item)
+        guard result == .success else {
+            append("Пункт «\(item.title)» не нажался: код \(result.rawValue)")
+            return
+        }
+        NSApp.yieldActivation(to: target)
+        target.activate()
+        let pause = activatePauseMs
+        Task {
+            try? await Task.sleep(for: .milliseconds(pause))
+            if let then { then() } else { append("Поднято окно «\(item.title)»") }
+        }
+    }
+
+    func typeField(into item: WindowMenu.Item) {
+        raise(item) { [self] in start(text, label: "меню «Окно», «\(item.title)»", waitModifiers: false) }
+    }
+
     /// Окна цели через Accessibility: как отличить окна сессий от прочих.
     func listWindows() {
         guard let target else { return }

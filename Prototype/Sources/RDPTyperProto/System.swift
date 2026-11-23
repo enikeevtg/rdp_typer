@@ -223,3 +223,45 @@ enum WindowLister {
         }
     }
 }
+
+/// Окна приложения по его меню «Окно»: там перечислены окна всех рабочих
+/// столов, а `AXWindows` отдаёт только окна текущего. Нажатие пункта выводит
+/// окно вперёд; активация приложения после этого переключает рабочий стол.
+enum WindowMenu {
+    struct Item: Identifiable {
+        let id: Int
+        var title: String
+        var marked: Bool
+        var enabled: Bool
+        var element: AXUIElement
+    }
+
+    static let menuTitles = ["Window", "Окно"]
+
+    /// - Returns: заголовки меню верхнего уровня (для диагностики) и пункты
+    ///   меню «Окно».
+    static func read(pid: pid_t) -> (topTitles: [String], items: [Item]) {
+        let app = AXUIElementCreateApplication(pid)
+        guard let bar: AXUIElement = axAttribute(app, kAXMenuBarAttribute) else { return ([], []) }
+        let top: [AXUIElement] = axAttribute(bar, kAXChildrenAttribute) ?? []
+        let titles = top.map { (axAttribute($0, kAXTitleAttribute) as String?) ?? "" }
+        guard let index = titles.firstIndex(where: menuTitles.contains),
+              let menu = (axAttribute(top[index], kAXChildrenAttribute) as [AXUIElement]?)?.first
+        else { return (titles, []) }
+        let elements: [AXUIElement] = axAttribute(menu, kAXChildrenAttribute) ?? []
+        let items = elements.enumerated().map { i, element in
+            Item(
+                id: i,
+                title: axAttribute(element, kAXTitleAttribute) ?? "",
+                marked: !((axAttribute(element, "AXMenuItemMarkChar") as String?) ?? "").isEmpty,
+                enabled: axAttribute(element, kAXEnabledAttribute) ?? false,
+                element: element
+            )
+        }
+        return (titles, items)
+    }
+
+    static func press(_ item: Item) -> AXError {
+        AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+    }
+}
