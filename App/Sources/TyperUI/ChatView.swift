@@ -1,34 +1,107 @@
-// Чат: история отправленного и поле ввода.
+// Чат: шапка, история отправленного и поле ввода.
 
 import SwiftUI
 import TyperKit
 
+/// Высота верхних полос: шапки чата и строки над списком чатов — чтобы их
+/// разделители шли одной линией.
+enum ChromeMetrics {
+    static let headerHeight: CGFloat = 52
+    static let footerHeight: CGFloat = 40
+}
+
 struct ChatView: View {
     let model: AppModel
     let row: ChatRow
+    let onDelete: (ChatRow) -> Void
     @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
+            ChatHeader(
+                model: model, row: row,
+                onSettings: { showsSettings = true },
+                onDelete: { onDelete(row) }
+            )
+            Divider()
+            StatusBanners(model: model)
             HistoryView(model: model, row: row)
             Divider()
             InputBar(model: model, row: row)
         }
-        .navigationTitle(row.chat.title.isEmpty ? "Без заголовка" : row.chat.title)
-        .navigationSubtitle(model.clientName(for: row.chat.clientBundleID))
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showsSettings = true
-                } label: {
-                    Label("Настройки чата", systemImage: "gearshape")
-                }
-                .help("Настройки чата")
-            }
-        }
         .sheet(isPresented: $showsSettings) {
             ChatSettingsSheet(model: model, chatID: row.id)
         }
+    }
+}
+
+// MARK: Шапка
+
+struct ChatHeader: View {
+    let model: AppModel
+    let row: ChatRow
+    let onSettings: () -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(row.chat.title.isEmpty ? "Без заголовка" : row.chat.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if row.chat.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .help("Закреплён")
+                    }
+                }
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(status.color)
+                        .frame(width: 7, height: 7)
+                    Text("\(model.clientName(for: row.chat.clientBundleID)) · \(status.text)")
+                        .lineLimit(1)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Button("Настройки чата…", systemImage: "slider.horizontal.3", action: onSettings)
+                Button("Показать окно сессии", systemImage: "macwindow") {
+                    model.showSessionWindow(chatID: row.id)
+                }
+                .disabled(!model.canShowSessionWindow(chatID: row.id))
+                Divider()
+                Button(
+                    row.chat.pinned ? "Открепить" : "Закрепить",
+                    systemImage: row.chat.pinned ? "pin.slash" : "pin"
+                ) {
+                    model.setPinned(!row.chat.pinned, chatID: row.id)
+                }
+                Divider()
+                Button("Удалить чат…", systemImage: "trash", role: .destructive, action: onDelete)
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 16))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Настройки и действия чата")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: ChromeMetrics.headerHeight)
+    }
+
+    private var status: (text: String, color: Color) {
+        if !row.isActive { return ("окно закрыто", .gray) }
+        if row.needsVisit { return ("зайдите в окно один раз", .orange) }
+        return ("окно открыто", .green)
     }
 }
 
@@ -44,7 +117,7 @@ struct HistoryView: View {
             ContentUnavailableView(
                 "Пока ничего не отправлено",
                 systemImage: "text.bubble",
-                description: Text("Поставьте курсор в окне сессии, напишите текст и нажмите ⌘Enter.")
+                description: Text("Поставьте курсор в окне сессии, напишите текст и нажмите Enter.")
             )
             .frame(maxHeight: .infinity)
         } else {
@@ -66,6 +139,7 @@ struct HistoryView: View {
                     .padding(16)
                 }
                 .defaultScrollAnchor(.bottom)
+                .clipped()
                 .onAppear { scrollToLast(proxy) }
                 .onChange(of: messages.last?.id) { scrollToLast(proxy) }
             }
@@ -86,33 +160,52 @@ struct MessageBubble: View {
     let onCopy: () -> Void
     let onDelete: () -> Void
     @State private var expanded = false
+    @State private var copied = false
 
     /// Длинное сообщение свёрнуто до нескольких строк.
     private static let collapsedLines = 10
 
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Spacer(minLength: 60)
-            if !message.isSecret {
-                Button(action: onResend) {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .buttonStyle(.borderless)
-                .disabled(!canResend)
-                .help("Отправить ещё раз")
-            }
-            VStack(alignment: .trailing, spacing: 4) {
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .center, spacing: 6) {
+                Spacer(minLength: 60)
+                actions
                 bubble
-                footer
             }
+            footer
         }
         .contextMenu {
             if !message.isSecret {
+                Button("Отправить ещё раз", action: onResend)
+                    .disabled(!canResend)
+                Button("Скопировать", action: copy)
                 Button("Вставить в поле", action: onInsert)
-                Button("Скопировать", action: onCopy)
                 Divider()
             }
             Button("Удалить", role: .destructive, action: onDelete)
+        }
+    }
+
+    /// Кнопки слева от сообщения. У сообщения без сохранения текста нет —
+    /// только удалить.
+    private var actions: some View {
+        HStack(spacing: 0) {
+            if !message.isSecret {
+                ActionIcon(symbol: "arrow.clockwise", help: "Отправить ещё раз", action: onResend)
+                    .disabled(!canResend)
+                ActionIcon(symbol: copied ? "checkmark" : "doc.on.doc", help: "Скопировать", action: copy)
+                ActionIcon(symbol: "text.insert", help: "Вставить в поле ввода", action: onInsert)
+            }
+            ActionIcon(symbol: "trash", help: "Удалить из истории", action: onDelete)
+        }
+    }
+
+    private func copy() {
+        onCopy()
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            copied = false
         }
     }
 
@@ -170,12 +263,32 @@ struct MessageBubble: View {
     }
 }
 
+/// Бесконтурная кнопка-значок.
+struct ActionIcon: View {
+    let symbol: String
+    let help: String
+    var size: CGFloat = 12
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size))
+                .frame(width: size + 12, height: size + 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(help)
+    }
+}
+
 // MARK: Поле ввода
 
 struct InputBar: View {
     let model: AppModel
     let row: ChatRow
-    @FocusState private var focused: Bool
+    @State private var inputSource = InputSourceMonitor()
 
     var body: some View {
         let chatID = row.id
@@ -183,61 +296,61 @@ struct InputBar: View {
             get: { model.draft(for: chatID) },
             set: { model.setDraft($0, for: chatID) }
         )
-        let locked = model.isSecretLocked(chatID)
+        let hidden = model.isSecretLocked(chatID)
         let blockReason = model.sendBlockReason(chatID: chatID)
         let isEmpty = draft.wrappedValue.isEmpty
 
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .bottom, spacing: 8) {
-                Toggle(isOn: Binding(get: { locked }, set: { model.setSecretLock($0, for: chatID) })) {
-                    Image(systemName: locked ? "lock.fill" : "lock.open")
-                        .frame(width: 16)
-                }
-                .toggleStyle(.button)
-                .help(locked ? "Следующая отправка — без сохранения в историю" : "Отправить без сохранения в историю")
-
+            HStack(alignment: .bottom, spacing: 10) {
                 ZStack(alignment: .topLeading) {
-                    TextEditor(text: draft)
-                        .font(.body)
-                        .scrollContentBackground(.hidden)
-                        .focused($focused)
+                    InputTextView(text: draft) { model.send(chatID: chatID, secret: false) }
                     if isEmpty {
                         Text("Текст для набора")
                             .foregroundStyle(.tertiary)
                             .padding(.leading, 5)
+                            .padding(.top, InputTextView.verticalInset)
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(6)
-                .frame(height: 96)
-                .background(.background, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
+                .frame(height: 80)
 
-                VStack(spacing: 6) {
-                    Button {
-                        model.send(chatID: chatID, secret: false)
-                    } label: {
-                        Image(systemName: "paperplane.fill")
-                            .frame(width: 18)
-                    }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .help(locked ? "Набрать без сохранения (⌘Enter)" : "Набрать (⌘Enter)")
-                    // ⌥⌘Enter — без сохранения; кнопка только для сочетания.
-                    Button("Без сохранения") { model.send(chatID: chatID, secret: true) }
-                        .keyboardShortcut(.return, modifiers: [.command, .option])
-                        .frame(width: 0, height: 0)
-                        .opacity(0)
-                        .accessibilityHidden(true)
+                Button(inputSource.label) { inputSource.selectNext() }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 30)
+                    .help("Раскладка Mac — нажмите, чтобы переключить")
+
+                ActionIcon(
+                    symbol: hidden ? "eye.slash" : "eye",
+                    help: hidden
+                        ? "Следующая отправка — без сохранения в историю"
+                        : "Отправить без сохранения в историю",
+                    size: 15
+                ) {
+                    model.setSecretLock(!hidden, for: chatID)
                 }
-                .disabled(blockReason != nil || isEmpty)
+                .foregroundStyle(hidden ? Color.accentColor : Color.secondary)
+                .frame(height: 30)
+
+                SendButton(disabled: model.isSendDisabled(chatID: chatID)) {
+                    model.send(chatID: chatID, secret: false)
+                }
+
+                // ⌥⌘Enter — без сохранения; кнопка только для сочетания.
+                Button("Без сохранения") { model.send(chatID: chatID, secret: true) }
+                    .keyboardShortcut(.return, modifiers: [.command, .option])
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
             }
             HStack {
                 if let blockReason {
                     Label(blockReason, systemImage: "info.circle")
-                } else if locked {
-                    Label("Следующая отправка не сохранится в истории", systemImage: "lock.fill")
+                } else if hidden {
+                    Label("Следующая отправка не сохранится в истории", systemImage: "eye.slash")
                 } else {
-                    Text("⌘Enter — набрать, ⌥⌘Enter — без сохранения")
+                    Text("Enter — набрать, ⇧Enter — новая строка, ⌥⌘Enter — без сохранения")
                 }
                 Spacer()
                 if !isEmpty {
@@ -247,8 +360,31 @@ struct InputBar: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
-        .padding(10)
-        .onAppear { focused = true }
+        .padding(.horizontal, 14)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+    }
+}
+
+/// Круглая синяя кнопка отправки.
+struct SendButton: View {
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "paperplane.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .offset(x: -1, y: 1)
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(disabled ? Color.gray.opacity(0.35) : Color.blue))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .help(disabled ? "Сначала зайдите в окно сессии" : "Набрать (Enter)")
     }
 }

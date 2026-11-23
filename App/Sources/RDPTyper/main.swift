@@ -1,7 +1,7 @@
-// Точка входа. Приложение живёт в строке меню (LSUIElement): окна — свои
-// NSWindow с SwiftUI внутри, чтобы открывать их из строки меню в любой
-// момент; службы создаются после запуска NSApplication (значок строки меню
-// иначе не появится).
+// Точка входа. Приложение открывается и из Dock, и из значка в строке меню:
+// окна — свои NSWindow с SwiftUI внутри, чтобы открывать их в любой момент;
+// службы создаются после запуска NSApplication (значок строки меню иначе не
+// появится).
 
 import AppKit
 import SwiftUI
@@ -17,7 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMainMenu()
-        let directory = StoragePaths.defaultDirectory()
+        // RDP_TYPER_DATA_DIR — своя папка данных, чтобы проверять сборку, не
+        // трогая настоящие чаты.
+        let directory = ProcessInfo.processInfo.environment["RDP_TYPER_DATA_DIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? StoragePaths.defaultDirectory()
         let model = AppModel(
             chats: ChatStore(fileURL: StoragePaths.chatsFile(in: directory)),
             settings: SettingsStore(fileURL: StoragePaths.settingsFile(in: directory)),
@@ -38,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !model.permissions.allGranted { showMainWindow() }
     }
 
-    /// Повторный запуск уже работающего приложения (из Finder, Spotlight).
+    /// Клик по значку в Dock, повторный запуск из Finder или Spotlight.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showMainWindow()
         return true
@@ -78,7 +82,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered, defer: false
         )
         window.title = title
-        window.contentViewController = NSHostingController(rootView: content)
+        let controller = NSHostingController(rootView: content)
+        // Только наименьший размер: окно свободно меняет размер мышью.
+        controller.sizingOptions = [.minSize]
+        window.contentViewController = controller
         window.isReleasedWhenClosed = false
         window.setContentSize(size)
         window.center()
@@ -86,8 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    /// Строки меню у LSUIElement-приложения не видно, но без меню «Правка»
-    /// не работают ⌘C/⌘V/⌘A в полях ввода, а без ⌘W/⌘Q — закрытие и выход.
+    /// Меню приложения вверху экрана. Без меню «Правка» не работают
+    /// ⌘C/⌘V/⌘A в полях ввода, без ⌘W/⌘Q — закрытие и выход.
     private func makeMainMenu() -> NSMenu {
         let main = NSMenu()
 
@@ -131,6 +138,6 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)
     app.run()
 }

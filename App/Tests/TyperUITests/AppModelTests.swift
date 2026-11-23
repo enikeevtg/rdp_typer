@@ -167,6 +167,32 @@ struct AppModelTests {
         #expect(h.model.sendBlockReason(chatID: h.chatID) != nil)
         h.model.send(chatID: h.chatID, secret: false)
         #expect(h.windows.raised.isEmpty)
+        // Кнопка неактивна только у незапомненного окна.
+        #expect(h.model.isSendDisabled(chatID: h.chatID))
+        #expect(!h.model.canShowSessionWindow(chatID: h.chatID))
+    }
+
+    @Test func blockedSendExplainsWhy() {
+        let h = Harness()
+        h.permissions.state.accessibility = false
+        h.model.requestPermissions()
+        h.model.setDraft("текст", for: h.chatID)
+        #expect(!h.model.isSendDisabled(chatID: h.chatID))
+        h.model.send(chatID: h.chatID, secret: false)
+        #expect(h.windows.raised.isEmpty)
+        #expect(h.model.errorMessage == "Не отправлено: нет разрешения «Универсальный доступ»")
+        #expect(h.model.draft(for: h.chatID) == "текст")
+    }
+
+    @Test func showSessionWindowRaisesWithoutTyping() {
+        let h = Harness()
+        h.model.showSessionWindow(chatID: h.chatID)
+        #expect(h.windows.raised == [Harness.window])
+        #expect(h.typing.requests.isEmpty)
+        #expect(h.model.errorMessage == nil)
+        h.windows.raiseSucceeds = false
+        h.model.showSessionWindow(chatID: h.chatID)
+        #expect(h.model.errorMessage == "Окно не вышло вперёд")
     }
 
     @Test func hotKeyInSessionTypesWithChatSettingsAndSaves() {

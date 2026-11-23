@@ -1,35 +1,36 @@
 // Главное окно: слева список чатов, справа выбранный чат.
 
+import AppKit
 import SwiftUI
 import TyperKit
 
 public struct MainWindowView: View {
     @Bindable private var model: AppModel
     @State private var chatToDelete: ChatRow?
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
+    @AppStorage("sidebarWidth") private var sidebarWidth = 250.0
 
     public init(model: AppModel) {
         self.model = model
     }
 
     public var body: some View {
-        NavigationSplitView {
-            ChatListView(model: model, onDelete: { chatToDelete = $0 })
-                .navigationSplitViewColumnWidth(min: 200, ideal: 250, max: 380)
-        } detail: {
-            VStack(spacing: 0) {
-                StatusBanners(model: model)
-                if let row = model.selectedRow {
-                    ChatView(model: model, row: row)
-                        .id(row.id)
-                } else {
-                    ContentUnavailableView(
-                        "Выберите чат",
-                        systemImage: "bubble.left.and.text.bubble.right",
-                        description: Text("Каждый чат — окно сессии RDP.")
-                    )
-                    .frame(maxHeight: .infinity)
+        HStack(spacing: 0) {
+            Sidebar(
+                model: model,
+                collapsed: $sidebarCollapsed,
+                width: sidebarCollapsed ? Sidebar.collapsedWidth : sidebarWidth,
+                onDelete: { chatToDelete = $0 }
+            )
+            Divider()
+                .overlay {
+                    if !sidebarCollapsed {
+                        SidebarResizeHandle(width: $sidebarWidth)
+                    }
                 }
-            }
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor))
         }
         .frame(minWidth: 640, minHeight: 420)
         .alert(
@@ -56,6 +57,117 @@ public struct MainWindowView: View {
             Text("История чата удалится. Если окно открыто, чат появится снова, пустым.")
         }
     }
+
+    @ViewBuilder
+    private var detail: some View {
+        if let row = model.selectedRow {
+            ChatView(model: model, row: row, onDelete: { chatToDelete = $0 })
+                .id(row.id)
+        } else {
+            VStack(spacing: 0) {
+                StatusBanners(model: model)
+                ContentUnavailableView(
+                    "Выберите чат",
+                    systemImage: "bubble.left.and.text.bubble.right",
+                    description: Text("Каждый чат — окно сессии RDP.")
+                )
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+// MARK: Боковая колонка
+
+/// Список чатов. Свёрнутая колонка не скрывается, а сужается до кнопок:
+/// вверху — развернуть, внизу — настройки приложения.
+struct Sidebar: View {
+    @Bindable var model: AppModel
+    @Binding var collapsed: Bool
+    let width: Double
+    let onDelete: (ChatRow) -> Void
+
+    static let collapsedWidth = 44.0
+    static let widthRange = 190.0...400.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ActionIcon(
+                    symbol: "sidebar.left",
+                    help: collapsed ? "Показать список чатов" : "Свернуть список чатов",
+                    size: 15
+                ) {
+                    withAnimation(.snappy(duration: 0.22)) { collapsed.toggle() }
+                }
+                if !collapsed {
+                    Text("Чаты")
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: ChromeMetrics.headerHeight)
+            Divider()
+            if collapsed {
+                Spacer(minLength: 0)
+            } else {
+                ChatListView(model: model, onDelete: onDelete)
+                    .frame(maxHeight: .infinity)
+                    .transition(.opacity)
+            }
+            Divider()
+            HStack {
+                ActionIcon(symbol: "gearshape", help: "Настройки приложения", size: 15) {
+                    model.openSettings()
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 9)
+            .frame(height: ChromeMetrics.footerHeight)
+        }
+        .frame(width: width)
+        .clipped()
+        .background(SidebarMaterial())
+    }
+}
+
+/// Полупрозрачный фон боковой колонки, как у системных приложений.
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// Перетаскивание границы колонки меняет её ширину.
+private struct SidebarResizeHandle: View {
+    @Binding var width: Double
+    @State private var startWidth: Double?
+
+    var body: some View {
+        Color.clear
+            .frame(width: 8)
+            .contentShape(Rectangle())
+            .pointerStyle(.columnResize)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = startWidth ?? width
+                        startWidth = start
+                        width = min(max(start + value.translation.width, Sidebar.widthRange.lowerBound),
+                                    Sidebar.widthRange.upperBound)
+                    }
+                    .onEnded { _ in startWidth = nil }
+            )
+    }
 }
 
 // MARK: Список чатов
@@ -65,8 +177,6 @@ struct ChatListView: View {
     let onDelete: (ChatRow) -> Void
 
     var body: some View {
-        let pinned = model.rows.filter(\.chat.pinned)
-        let others = model.rows.filter { !$0.chat.pinned }
         if model.rows.isEmpty {
             ContentUnavailableView {
                 Label("Нет открытых сессий", systemImage: "display")
@@ -75,17 +185,11 @@ struct ChatListView: View {
             }
         } else {
             List(selection: $model.selectedChatID) {
-                if !pinned.isEmpty {
-                    Section("Закреплённые") {
-                        ForEach(pinned) { item($0) }
-                    }
-                    Section("Остальные") {
-                        ForEach(others) { item($0) }
-                    }
-                } else {
-                    ForEach(others) { item($0) }
-                }
+                // Порядок задаёт хранилище: закреплённые сверху.
+                ForEach(model.rows) { item($0) }
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
         }
     }
 
@@ -95,7 +199,10 @@ struct ChatListView: View {
     }
 
     private func item(_ row: ChatRow) -> some View {
-        ChatRowView(row: row, clientName: model.clientName(for: row.chat.clientBundleID))
+        ChatRowView(
+            row: row, clientName: model.clientName(for: row.chat.clientBundleID),
+            onPin: { model.setPinned(!row.chat.pinned, chatID: row.id) }
+        )
             .contextMenu {
                 Button(row.chat.pinned ? "Открепить" : "Закрепить") {
                     model.setPinned(!row.chat.pinned, chatID: row.id)
@@ -109,8 +216,23 @@ struct ChatListView: View {
 struct ChatRowView: View {
     let row: ChatRow
     let clientName: String
+    let onPin: () -> Void
 
     var body: some View {
+        HStack(spacing: 4) {
+            info
+            Spacer(minLength: 0)
+            ActionIcon(
+                symbol: row.chat.pinned ? "pin.fill" : "pin",
+                help: row.chat.pinned ? "Открепить" : "Закрепить",
+                size: 11,
+                action: onPin
+            )
+            .foregroundStyle(row.chat.pinned ? Color.accentColor : Color.secondary)
+        }
+    }
+
+    private var info: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(row.chat.title.isEmpty ? "Без заголовка" : row.chat.title)
                 .lineLimit(1)

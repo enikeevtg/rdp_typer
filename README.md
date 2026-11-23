@@ -21,6 +21,8 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 чатов; `TyperSystem` — службы системы (набор, окна, режим клавиатуры,
 сочетания, строка меню, разрешения, автозапуск); `TyperUI` — модель
 приложения и окна SwiftUI; `RDPTyper` — точка входа. Версия — `App/VERSION`.
+Значок — `App/Resources/AppIcon.icns`, перерисовать: `scripts/make-icon.sh`.
+Проверить сборку на отдельных данных: `RDP_TYPER_DATA_DIR=<папка>`.
 Данные — `~/Library/Application Support/RDP Typer/` (`chats.json`,
 `settings.json`).
 

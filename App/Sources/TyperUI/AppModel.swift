@@ -223,11 +223,35 @@ public final class AppModel {
 
     public func canSend(chatID: UUID) -> Bool { sendBlockReason(chatID: chatID) == nil }
 
-    /// Отправка из поля. `secret` — ⌥⌘Enter; замок у поля действует так же.
+    /// Кнопка отправки неактивна только у сессии, в окно которой ещё не
+    /// заходили; в остальных случаях отказ объясняется при нажатии.
+    public func isSendDisabled(chatID: UUID) -> Bool {
+        row(chatID)?.needsVisit ?? true
+    }
+
+    /// Отправка из поля. `secret` — ⌥⌘Enter; глазик у поля действует так же.
+    /// Отправить нельзя — причина в строке ошибки.
     public func send(chatID: UUID, secret: Bool) {
         let text = draft(for: chatID)
         guard !text.isEmpty else { return }
+        if let reason = sendBlockReason(chatID: chatID) {
+            errorMessage = "Не отправлено: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
+            return
+        }
         deliver(text, to: chatID, secret: secret || isSecretLocked(chatID), clearsDraft: true)
+    }
+
+    /// Поднять окно чата без набора.
+    public func canShowSessionWindow(chatID: UUID) -> Bool {
+        !isTyping && row(chatID)?.session?.window != nil
+    }
+
+    public func showSessionWindow(chatID: UUID) {
+        guard canShowSessionWindow(chatID: chatID), let window = row(chatID)?.session?.window else { return }
+        errorMessage = nil
+        windows.raise(window) { [weak self] focused in
+            if !focused { self?.errorMessage = "Окно не вышло вперёд" }
+        }
     }
 
     // MARK: История
@@ -378,6 +402,10 @@ public final class AppModel {
 
     public func stop() {
         typing.stop()
+    }
+
+    public func openSettings() {
+        onOpenSettings?()
     }
 
     public func dismissError() {
