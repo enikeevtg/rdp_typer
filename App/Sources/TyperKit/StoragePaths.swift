@@ -5,6 +5,7 @@ import Foundation
 public enum StoragePaths {
     public static let chatsFileName = "chats.json"
     public static let settingsFileName = "settings.json"
+    public static let credentialsFileName = "credentials.json"
 
     /// `~/Library/Application Support/RDP Typer/`; папка создаётся при необходимости.
     public static func defaultDirectory() -> URL {

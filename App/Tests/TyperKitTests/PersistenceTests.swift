@@ -11,8 +11,11 @@ struct PersistenceTests {
         first.sync(sessions: [session("A", 1), session("B", 2)], settings: defaults, now: t(0))
         let a = first.rows.first { $0.chat.title == "A" }!.id
         let secret = message(nil, at: t(3))
-        first.append(message("привет 👨‍👩‍👧", at: t(2)), to: a, limit: 11, now: t(2))
-        first.append(secret, to: a, limit: 11, now: t(3))
+        let pinned = message("привет 👨‍👩‍👧", at: t(2))
+        first.append(pinned, to: a, limit: 1, now: t(2))
+        first.setMessagePinnedAt(t(3), messageID: pinned.id, chatID: a, limit: 1)
+        first.append(secret, to: a, limit: 1, now: t(3))
+        first.recordResend(.finished, messageID: pinned.id, chatID: a, now: t(4))
         first.setPinned(true, chatID: a)
         first.updateSettings(ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 5, holdMs: 2), chatID: a)
 
@@ -22,7 +25,12 @@ struct PersistenceTests {
         #expect(second.rows.allSatisfy { !$0.isActive })
         second.sync(sessions: [session("A", 40)], settings: defaults, now: t(100))
         #expect(second.rows.first { $0.id == a }?.isActive == true)
-        #expect(second.rows.first { $0.id == a }!.chat.messages.count == 2)
+        let restored = second.rows.first { $0.id == a }!.chat.messages
+        #expect(restored.map(\.id) == [pinned.id, secret.id])
+        #expect(restored.first?.pinnedAt == t(3))
+        #expect(restored.first?.date == t(2))
+        #expect(restored.first?.sendCount == 2)
+        #expect(second.rows.first { $0.id == a }?.chat.lastSentAt == t(4))
     }
 
     @Test func fileUsesISO8601Dates() throws {
@@ -92,6 +100,17 @@ struct PersistenceTests {
         #expect(chats[0].title == "Старый")
         #expect(chats[0].settings == ChatSettings())
         #expect(chats[0].messages.isEmpty && !chats[0].pinned && chats[0].lastSentAt == nil)
+    }
+
+    @Test func messageDecodesWithMissingKeys() throws {
+        let json = """
+            {"id":"D5A3E6A3-15FA-4D88-BB16-6D7DB9DF2ADF","date":"2023-11-14T22:13:20Z",
+             "text":"Старое сообщение","length":16,"source":"field","result":{"finished":{}}}
+            """
+        let message = try JSONFile.makeDecoder().decode(Message.self, from: Data(json.utf8))
+        #expect(message.text == "Старое сообщение")
+        #expect(!message.isPinned)
+        #expect(message.sendCount == 1)
     }
 
     @Test func datesWithoutFractionDecode() throws {

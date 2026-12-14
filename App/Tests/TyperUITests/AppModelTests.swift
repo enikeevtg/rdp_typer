@@ -8,7 +8,7 @@ import TyperKit
 
 @MainActor
 final class Harness {
-    let chats = StubChats()
+    let chats = ChatStore(fileURL: nil)
     let settings: StubSettings
     let windows = StubWindows()
     let typing = StubTyping()
@@ -25,13 +25,17 @@ final class Harness {
     nonisolated static let window = TyperKit.WindowRef(pid: 42, token: 7)
     nonisolated static let session = SessionWindow(clientBundleID: client.bundleID, title: "Сервер", window: window)
 
-    init(settings: GlobalSettings = GlobalSettings(), sessions: [SessionWindow] = [Harness.session]) {
+    init(
+        settings: GlobalSettings = GlobalSettings(), sessions: [SessionWindow] = [Harness.session],
+        credentials: CredentialAccess? = nil
+    ) {
         self.settings = StubSettings(settings)
         windows.sessions = sessions
         let date = date
         model = AppModel(
             chats: chats, settings: self.settings, windows: windows, typing: typing, hotKeys: hotKeys,
             permissions: permissions, statusBar: statusBar, loginItem: loginItem, clipboard: clipboard,
+            credentials: credentials,
             now: { date }
         )
         model.onOpenMainWindow = { [unowned self] in openedMainWindow += 1 }
@@ -159,17 +163,112 @@ struct AppModelTests {
         #expect(h.messages.isEmpty)
     }
 
-    @Test func cannotSendToClosedOrUnvisitedWindow() {
-        let unvisited = SessionWindow(clientBundleID: Harness.client.bundleID, title: "Новая", window: nil)
-        let h = Harness(sessions: [unvisited])
-        #expect(h.model.rows[0].needsVisit)
-        h.model.setDraft("текст", for: h.chatID)
-        #expect(h.model.sendBlockReason(chatID: h.chatID) != nil)
-        h.model.send(chatID: h.chatID, secret: false)
-        #expect(h.windows.raised.isEmpty)
-        // Кнопка неактивна только у незапомненного окна.
-        #expect(h.model.isSendDisabled(chatID: h.chatID))
-        #expect(!h.model.canShowSessionWindow(chatID: h.chatID))
+    @Test func firstSendFindsWindowAfterLongTextConfirmation() throws {
+        var session = Harness.session
+        session.window = nil
+        let h = Harness(settings: GlobalSettings(confirmThreshold: 5), sessions: [session])
+        let id = h.chatID
+        h.model.setDraft("секрет", for: id)
+        #expect(h.model.canSend(chatID: id))
+        h.model.send(chatID: id, secret: true)
+        #expect(h.windows.titleRequests.isEmpty)
+        h.model.confirm(try #require(h.model.pendingConfirmation))
+        #expect(h.windows.titleRequests == [session])
+        #expect(h.typing.requests.isEmpty)
+        #expect(h.model.draft(for: id) == "секрет")
+
+        h.windows.open([Harness.session])
+        h.windows.finishTitleLookup?(.success(Harness.window))
+        #expect(h.typing.requests.map(\.clientPID) == [Harness.window.pid])
+        #expect(h.typing.requests.map(\.text) == ["секрет"])
+        #expect(h.model.draft(for: id).isEmpty)
+        h.typing.finish()
+        #expect(h.messages.count == 1)
+        #expect(h.messages.first?.isSecret == true)
+
+        h.windows.open([])
+        h.model.setDraft("текст", for: id)
+        h.model.send(chatID: id, secret: false)
+        #expect(!h.model.canSend(chatID: id))
+        #expect(h.model.errorMessage?.contains("закрыто") == true)
+        #expect(h.windows.titleRequests == [session])
+    }
+
+    @Test func failedFirstSendPreservesDraftAndSecretLock() {
+        var session = Harness.session
+        session.window = nil
+        let h = Harness(sessions: [session])
+        let id = h.chatID
+        h.model.setSecretLock(true, for: id)
+        h.model.setDraft("пароль", for: id)
+        for error in [WindowLookupError.ambiguous, .unavailable, .focusFailed] {
+            h.model.send(chatID: id, secret: false)
+            h.windows.finishTitleLookup?(.failure(error))
+            #expect(h.model.errorMessage != nil)
+            #expect(!h.model.isTyping)
+            #expect(h.model.draft(for: id) == "пароль")
+            #expect(h.model.isSecretLocked(id))
+            #expect(h.messages.isEmpty)
+            #expect(h.typing.requests.isEmpty)
+        }
+    }
+
+    @Test func stopDuringFirstWindowLookupPreventsTyping() {
+        var session = Harness.session
+        session.window = nil
+        let h = Harness(sessions: [session])
+        let id = h.chatID
+        h.model.setDraft("текст", for: id)
+        h.model.send(chatID: id, secret: false)
+        h.model.stop()
+        h.windows.open([Harness.session])
+        h.windows.finishTitleLookup?(.success(Harness.window))
+        #expect(h.typing.requests.isEmpty)
+        #expect(!h.model.isTyping)
+        #expect(h.model.draft(for: id) == "текст")
+    }
+
+    @Test func firstSendRejectsAWindowBoundToAnotherChat() {
+        var session = Harness.session
+        session.window = nil
+        let h = Harness(sessions: [session])
+        let id = h.chatID
+        h.model.setDraft("текст", for: id)
+        h.model.send(chatID: id, secret: false)
+        let otherWindow = TyperKit.WindowRef(pid: Harness.window.pid, token: 8)
+        let other = SessionWindow(clientBundleID: session.clientBundleID, title: "Другая", window: otherWindow)
+        h.windows.open([Harness.session, other])
+        h.windows.finishTitleLookup?(.success(otherWindow))
+        #expect(h.typing.requests.isEmpty)
+        #expect(h.model.errorMessage != nil)
+        #expect(h.model.draft(for: id) == "текст")
+    }
+
+    @Test func navigateByTitleBlocksOverlappingRequestsAndPreservesDraft() {
+        var session = Harness.session
+        session.window = nil
+        let h = Harness(sessions: [session])
+        let id = h.chatID
+        h.model.setDraft("черновик", for: id)
+        h.model.showSessionWindow(chatID: id)
+        h.model.showSessionWindow(chatID: id)
+        h.clipboard.text = "буфер"
+        h.hotKeys.press(.typeClipboard)
+        #expect(h.windows.titleRequests == [session])
+        #expect(h.typing.requests.isEmpty)
+        h.windows.finishTitleLookup?(.failure(.ambiguous))
+        #expect(h.model.errorMessage?.contains(session.title) == true)
+        #expect(h.model.canShowSessionWindow(chatID: id))
+
+        h.model.showSessionWindow(chatID: id)
+        h.windows.open([Harness.session])
+        #expect(!h.model.canSend(chatID: id))
+        h.windows.finishTitleLookup?(.success(Harness.window))
+        #expect(h.model.canSend(chatID: id))
+        #expect(h.model.errorMessage == nil)
+        #expect(h.model.draft(for: id) == "черновик")
+        #expect(h.messages.isEmpty)
+        #expect(h.typing.requests.isEmpty)
     }
 
     @Test func blockedSendExplainsWhy() {
@@ -177,7 +276,6 @@ struct AppModelTests {
         h.permissions.state.accessibility = false
         h.model.requestPermissions()
         h.model.setDraft("текст", for: h.chatID)
-        #expect(!h.model.isSendDisabled(chatID: h.chatID))
         h.model.send(chatID: h.chatID, secret: false)
         #expect(h.windows.raised.isEmpty)
         #expect(h.model.errorMessage == "Не отправлено: нет разрешения «Универсальный доступ»")
@@ -284,19 +382,27 @@ struct AppModelTests {
         #expect(h.typing.requests.count == 1)
     }
 
-    @Test func resendTypesMessageAgain() {
-        let h = Harness()
+    @Test func resendUpdatesOriginalMessage() throws {
+        let h = Harness(settings: GlobalSettings(historyLimit: 1))
         h.model.setDraft("ещё раз", for: h.chatID)
         h.model.send(chatID: h.chatID, secret: false)
         h.typing.finish()
+        let original = try #require(h.messages.first)
+        #expect(original.sendCount == 1)
         h.model.setDraft("черновик", for: h.chatID)
 
-        h.model.resend(messageID: h.messages[0].id, chatID: h.chatID)
+        h.model.resend(messageID: original.id, chatID: h.chatID)
         #expect(h.windows.raised.count == 2)
         #expect(h.typing.requests.map(\.text) == ["ещё раз", "ещё раз"])
+        h.typing.finish()
+        #expect(h.messages.map(\.id) == [original.id])
+        #expect(h.messages.first?.sendCount == 2)
+
+        h.model.resend(messageID: original.id, chatID: h.chatID)
         h.typing.finish(.stopped(typed: 2, reason: "нажатие клавиши"))
-        #expect(h.messages.count == 2)
-        #expect(h.messages[1].result == .stopped(typed: 2, reason: "нажатие клавиши"))
+        #expect(h.messages.map(\.id) == [original.id])
+        #expect(h.messages.first?.sendCount == 2)
+        #expect(h.messages.first?.result == .stopped(typed: 2, reason: "нажатие клавиши"))
         // Повтор не трогает поле.
         #expect(h.model.draft(for: h.chatID) == "черновик")
     }
@@ -323,15 +429,34 @@ struct AppModelTests {
         #expect(h.messages.compactMap(\.text) == ["2", "3"])
     }
 
-    @Test func rowsFollowWindowChanges() {
+    @Test func pinningChangesVisibleHistoryAndUnpinningRestoresLimit() {
+        let h = Harness(settings: GlobalSettings(historyLimit: 1))
+        h.model.setDraft("закрепить", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: false)
+        h.typing.finish()
+        let pinnedID = h.messages[0].id
+        h.model.setMessagePinned(true, messageID: pinnedID, chatID: h.chatID)
+        #expect(h.messages.first?.isPinned == true)
+
+        for text in ["2", "3"] {
+            h.model.setDraft(text, for: h.chatID)
+            h.model.send(chatID: h.chatID, secret: false)
+            h.typing.finish()
+        }
+        #expect(h.messages.compactMap(\.text) == ["закрепить", "3"])
+        h.model.setMessagePinned(false, messageID: pinnedID, chatID: h.chatID)
+        #expect(h.messages.compactMap(\.text) == ["3"])
+    }
+
+    @Test func rowsFollowWindowChanges() throws {
         let h = Harness()
         let second = SessionWindow(
             clientBundleID: Harness.client.bundleID, title: "Второй", window: TyperKit.WindowRef(pid: 42, token: 8)
         )
         h.windows.open([Harness.session, second])
-        #expect(h.model.rows.map(\.chat.title) == ["Сервер", "Второй"])
+        #expect(Set(h.model.rows.map(\.chat.title)) == ["Сервер", "Второй"])
 
-        h.model.selectedChatID = h.model.rows[1].id
+        h.model.selectedChatID = try #require(h.model.rows.first { $0.session == second }).id
         h.windows.open([Harness.session])
         // Чат закрытого окна без истории удалён, выбор перешёл на оставшийся.
         #expect(h.model.rows.map(\.chat.title) == ["Сервер"])
@@ -358,6 +483,7 @@ struct AppModelTests {
         let h = Harness()
         var settings = h.model.settings
         settings.clients.append(RDPClient(bundleID: "x.y", name: "Другой", serviceWindowTitles: [], hasKeyboardModes: false))
+        settings.hotKeys.typeClipboard.keyCode = 8
         h.hotKeys.errors = [.typeClipboard: "Занято"]
         h.model.saveSettings(settings)
         #expect(h.settings.settings == settings)
@@ -366,11 +492,35 @@ struct AppModelTests {
         #expect(h.model.hotKeyErrors[.typeClipboard] == "Занято")
     }
 
+    @Test func clearedChatStaysUnselectedWhenSessionsRefresh() {
+        let h = Harness()
+        let id = h.chatID
+        h.model.setDraft("черновик", for: id)
+        h.model.clearChatSelection()
+        h.windows.open([Harness.session])
+        #expect(h.model.selectedRow == nil)
+        #expect(h.model.draft(for: id) == "черновик")
+
+        h.model.selectedChatID = id
+        #expect(h.model.selectedRow?.id == id)
+    }
+
     @Test func russianPlurals() {
         #expect(Texts.characters(1) == "1 символ")
         #expect(Texts.characters(24) == "24 символа")
         #expect(Texts.characters(11) == "11 символов")
         #expect(Texts.duration(0.2) == "~1 с")
         #expect(Texts.duration(125) == "~2 мин 5 с")
+    }
+
+    @Test func messageDateAndTimeUseTheLocalDayAndPadded24HourClock() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 3 * 3_600))
+        let midnight = Date(timeIntervalSince1970: 21 * 3_600)
+
+        #expect(Texts.messageDate(midnight, calendar: calendar).hasPrefix("2 января 1970"))
+        #expect(Texts.messageTime(midnight, calendar: calendar) == "00:00")
+        #expect(Texts.messageTime(midnight.addingTimeInterval(7 * 60), calendar: calendar) == "00:07")
+        #expect(Texts.messageTime(midnight.addingTimeInterval(17 * 3_600), calendar: calendar) == "17:00")
     }
 }

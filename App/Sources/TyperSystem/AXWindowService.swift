@@ -181,6 +181,15 @@ public final class AXWindowService: WindowService {
         )
     }
 
+    public func isFocused(_ window: TyperKit.WindowRef, in session: CredentialSession) -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier == window.pid,
+              app.bundleIdentifier == session.clientBundleID,
+              let target = known.first(where: { $0.token == window.token && $0.pid == window.pid }),
+              isFocused(target.element, in: app)
+        else { return false }
+        return AX.attribute(target.element, kAXTitleAttribute) == session.title
+    }
+
     public func raiseWindow(titled title: String, clientBundleID: String,
                             completion: @escaping (Result<TyperKit.WindowRef, WindowLookupError>) -> Void) {
         guard let client = clients.first(where: { $0.bundleID == clientBundleID }),

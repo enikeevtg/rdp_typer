@@ -56,7 +56,7 @@ struct ChatSettingsSheet: View {
                 Section {
                     ChatSettingsForm(settings: settings)
                 } header: {
-                    Text(row?.chat.title ?? "Чат")
+                    Text(row?.chat.title ?? "RDP-сессия")
                 } footer: {
                     Text("Изменения сохраняются сразу.")
                         .foregroundStyle(.secondary)
@@ -71,5 +71,6 @@ struct ChatSettingsSheet: View {
             .padding()
         }
         .frame(width: 420)
+        .onExitCommand { dismiss() }
     }
 }

@@ -44,18 +44,24 @@ final class KeyPoster: @unchecked Sendable {
     static let shiftFlags = CGEventFlags(rawValue: CGEventFlags.maskShift.rawValue | 0x02)
 
     private let source: CGEventSource
+    private let targetPID: Int32?
 
-    init?() {
+    init?(targetPID: Int32? = nil) {
         guard let source = CGEventSource(stateID: .privateState) else { return nil }
         source.userData = eventMarker
         self.source = source
+        self.targetPID = targetPID
     }
 
     private func post(_ event: CGEvent?) {
         guard let event else { return }
         // Метка и в самом событии: источник её не всегда переносит.
         event.setIntegerValueField(.eventSourceUserData, value: eventMarker)
-        event.post(tap: .cghidEventTap)
+        if let targetPID {
+            event.postToPid(targetPID)
+        } else {
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     func key(_ code: UInt16, down: Bool, flags: CGEventFlags = []) {
@@ -229,11 +235,11 @@ public final class UnicodeTypist: TypingService {
             }
             return
         }
-        guard let poster = KeyPoster() else {
+        guard let poster = KeyPoster(targetPID: request.verifyFocus == nil ? nil : request.clientPID) else {
             DispatchQueue.main.async { completion(.failed("Не удалось создать источник событий клавиатуры")) }
             return
         }
-        let steps = TypingSteps.make(request.text, request.settings)
+        let steps = request.credentialSteps ?? TypingSteps.make(request.text, request.settings)
         guard !steps.isEmpty else {
             DispatchQueue.main.async { completion(.finished) }
             return
@@ -241,10 +247,8 @@ public final class UnicodeTypist: TypingService {
 
         // Исходный режим — из меню клиента. Scancode — включить Unicode на
         // время набора и вернуть. Unicode или не прочитался — не трогать.
-        var switchMode = false
-        if request.switchKeyboardMode, request.client.hasKeyboardModes {
-            switchMode = KeyboardModeReader.mode(pid: request.clientPID) == .scancode
-        }
+        let switchMode = request.switchKeyboardMode && request.client.hasKeyboardModes
+            && KeyboardModeReader.mode(pid: request.clientPID) == .scancode
 
         let flag = StopFlag()
         stopFlag = flag
@@ -252,21 +256,35 @@ public final class UnicodeTypist: TypingService {
         let total = steps.count
         let settings = request.settings
         let waitModifiers = request.waitForModifierRelease
+        let verifyFocus = request.verifyFocus
         onProgress?(0, total)
 
         DispatchQueue.global(qos: .userInitiated).async {
             if waitModifiers { waitModifiersReleased() }
-            if switchMode { poster.modeShortcut(.unicode) }
             // Слежение — после ожидания модификаторов: пока пользователь
             // отпускает сочетание по одной клавише, flagsChanged ещё несёт
             // модификаторы и остановил бы набор.
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated { self.watcher.start(flag) }
             }
+            func hasFocus() -> Bool {
+                guard let verifyFocus else { return true }
+                return DispatchQueue.main.sync { MainActor.assumeIsolated { verifyFocus() } }
+            }
+            func canType() -> Bool {
+                guard !flag.isSet else { return false }
+                guard hasFocus() else {
+                    flag.set("окно RDP потеряло фокус")
+                    return false
+                }
+                return !flag.isSet
+            }
+            let switchedMode = switchMode && canType()
+            if switchedMode { poster.modeShortcut(.unicode) }
             var typed = 0
             var shownPercent = 0
             for step in steps {
-                if flag.isSet { break }
+                if !canType() { break }
                 switch step {
                 case .text(let text):
                     poster.unicode(text, holdMs: settings.holdMs)
@@ -288,8 +306,8 @@ public final class UnicodeTypist: TypingService {
                 }
                 sleep(ms: settings.delayMs)
             }
-            // И после полного набора, и после остановки — исходный режим.
-            if switchMode { poster.modeShortcut(.scancode) }
+            // Сочетание для возврата режима безопасно только в исходном окне.
+            if switchedMode && hasFocus() { poster.modeShortcut(.scancode) }
             let result: DeliveryResult =
                 if typed < total, let reason = flag.reason { .stopped(typed: typed, reason: reason) } else { .finished }
             DispatchQueue.main.async {

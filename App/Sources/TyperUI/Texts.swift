@@ -1,6 +1,7 @@
 // Тексты интерфейса: числа с падежами, длительность, время сообщения.
 
 import Foundation
+import TyperKit
 
 enum Texts {
     private static let locale = Locale(identifier: "ru_RU")
@@ -37,11 +38,32 @@ enum Texts {
         "••• \(characters(length))"
     }
 
-    /// Время сообщения: сегодня — только время, иначе дата и время.
-    static func messageTime(_ date: Date, now: Date = Date()) -> String {
-        if Calendar.current.isDate(date, inSameDayAs: now) {
-            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
+    static func credentialError(_ error: Error) -> String {
+        switch error {
+        case CredentialValidationError.missingName: "Введите название записи."
+        case CredentialValidationError.duplicateName: "Названия записей в одной сессии должны различаться."
+        case CredentialValidationError.missingPassword(let name): "Введите пароль для записи «\(name)»."
+        case CredentialValidationError.missingLogin(let name): "Введите логин для записи «\(name)»."
+        case CredentialValidationError.controlCharacter(let name):
+            "Логин и пароль записи «\(name)» должны быть однострочными и без табуляции."
+        case CredentialAccess.Failure.locked: "Откройте доступ к учётным данным кнопкой с ключом."
+        case CredentialAccess.Failure.editorInUse:
+            "Сохраните или закройте открытое окно настройки учётных данных."
+        default: "Хранилище учётных данных недоступно. Проверьте файл данных и Связку ключей macOS."
         }
-        return date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(locale))
+    }
+
+    static func messageTime(_ date: Date, calendar: Calendar = .current) -> String {
+        date.formatted(Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            locale: locale,
+            timeZone: calendar.timeZone,
+            calendar: calendar
+        ))
+    }
+
+    static func messageDate(_ date: Date, calendar: Calendar = .current) -> String {
+        date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+            .day().month(.wide).year())
     }
 }

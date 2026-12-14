@@ -50,6 +50,21 @@ struct ChatOrderAndHistoryTests {
         #expect(chatNow.lastSentAt == t(5))
     }
 
+    @Test func trimmingPreservesMultiplePinsInHistoryOrder() {
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t(0))
+        let chat = id("A")
+        let messages = (1...6).map { message("m\($0)", at: t(Double($0))) }
+        for (index, message) in messages.enumerated() {
+            store.append(message, to: chat, limit: 2, now: message.date)
+            if index == 0 || index == 2 {
+                store.setMessagePinnedAt(message.date, messageID: message.id, chatID: chat, limit: 2)
+            }
+        }
+        #expect(store.rows[0].chat.messages.map(\.id) == [0, 2, 4, 5].map { messages[$0].id })
+        #expect(store.rows[0].chat.messages.filter(\.isPinned).map(\.id) == [messages[0].id, messages[2].id])
+        #expect(store.rows[0].chat.lastSentAt == messages[5].date)
+    }
+
     @Test func deleteMessageChatPinAndSettings() {
         store.sync(sessions: [session("A", 1), session("B", 2)], settings: defaults, now: t(0))
         let a = id("A")

@@ -5,8 +5,14 @@ import SwiftUI
 import TyperKit
 
 public struct MainWindowView: View {
+    private struct ChatDeletion {
+        let chatID: UUID
+        let session: CredentialSession
+        let credentialCount: Int
+    }
+
     @Bindable private var model: AppModel
-    @State private var chatToDelete: ChatRow?
+    @State private var chatToDelete: ChatDeletion?
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @AppStorage("sidebarWidth") private var sidebarWidth = 250.0
 
@@ -20,7 +26,7 @@ public struct MainWindowView: View {
                 model: model,
                 collapsed: $sidebarCollapsed,
                 width: sidebarCollapsed ? Sidebar.collapsedWidth : sidebarWidth,
-                onDelete: { chatToDelete = $0 }
+                onDelete: confirmDeletion
             )
             Divider()
                 .overlay {
@@ -47,29 +53,41 @@ public struct MainWindowView: View {
             Text("Текст длиннее \(Texts.characters(model.settings.confirmThreshold)). Курсор в окне сессии должен стоять там, куда набирать.")
         }
         .confirmationDialog(
-            "Удалить чат «\(chatToDelete?.chat.title ?? "")»?",
+            "Удалить RDP-сессию «\(chatToDelete?.session.title ?? "")»?",
             isPresented: Binding(get: { chatToDelete != nil }, set: { if !$0 { chatToDelete = nil } }),
             presenting: chatToDelete
-        ) { row in
-            Button("Удалить чат", role: .destructive) { model.deleteChat(row.id) }
+        ) { deletion in
+            Button("Удалить RDP-сессию", role: .destructive) {
+                model.deleteChat(
+                    deletion.chatID, expectedSession: deletion.session, expectedCredentialCount: deletion.credentialCount
+                )
+            }
             Button("Отмена", role: .cancel) {}
-        } message: { _ in
-            Text("История чата удалится. Если окно открыто, чат появится снова, пустым.")
+        } message: { deletion in
+            if deletion.credentialCount > 0 {
+                Text("Будут удалены история сообщений и все учётные данные этого заголовка (\(deletion.credentialCount)). Это затронет и одноимённые окна клиента.")
+            } else {
+                Text("История сообщений будет удалена. Если окно RDP-клиента открыто, сессия снова появится в списке с пустой историей.")
+            }
         }
+    }
+
+    private func confirmDeletion(_ row: ChatRow) {
+        let session = CredentialSession(row.chat)
+        chatToDelete = ChatDeletion(chatID: row.id, session: session, credentialCount: model.credentialCount(for: session))
     }
 
     @ViewBuilder
     private var detail: some View {
         if let row = model.selectedRow {
-            ChatView(model: model, row: row, onDelete: { chatToDelete = $0 })
+            ChatView(model: model, row: row)
                 .id(row.id)
         } else {
             VStack(spacing: 0) {
                 StatusBanners(model: model)
                 ContentUnavailableView(
-                    "Выберите чат",
-                    systemImage: "bubble.left.and.text.bubble.right",
-                    description: Text("Каждый чат — окно сессии RDP.")
+                    "Выберите RDP-сессию",
+                    systemImage: "bubble.left"
                 )
                 .frame(maxHeight: .infinity)
             }
@@ -95,13 +113,13 @@ struct Sidebar: View {
             HStack(spacing: 6) {
                 ActionIcon(
                     symbol: "sidebar.left",
-                    help: collapsed ? "Показать список чатов" : "Свернуть список чатов",
+                    help: collapsed ? "Показать список RDP-сессий" : "Свернуть список RDP-сессий",
                     size: 15
                 ) {
                     withAnimation(.snappy(duration: 0.22)) { collapsed.toggle() }
                 }
                 if !collapsed {
-                    Text("Чаты")
+                    Text("RDP-сессии")
                         .font(.headline)
                         .lineLimit(1)
                     Spacer(minLength: 0)
@@ -190,6 +208,17 @@ struct ChatListView: View {
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if let id = ids.first, let row = model.row(id) {
+                    Button(row.chat.pinned ? "Открепить" : "Закрепить") {
+                        model.setPinned(!row.chat.pinned, chatID: id)
+                    }
+                    Divider()
+                    Button("Удалить RDP-сессию…", role: .destructive) { onDelete(row) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first { model.showSessionWindow(chatID: id) }
+            }
         }
     }
 
@@ -201,15 +230,9 @@ struct ChatListView: View {
     private func item(_ row: ChatRow) -> some View {
         ChatRowView(
             row: row, clientName: model.clientName(for: row.chat.clientBundleID),
-            onPin: { model.setPinned(!row.chat.pinned, chatID: row.id) }
+            onPin: { model.setPinned(!row.chat.pinned, chatID: row.id) },
+            onDelete: { onDelete(row) }
         )
-            .contextMenu {
-                Button(row.chat.pinned ? "Открепить" : "Закрепить") {
-                    model.setPinned(!row.chat.pinned, chatID: row.id)
-                }
-                Divider()
-                Button("Удалить чат…", role: .destructive) { onDelete(row) }
-            }
     }
 }
 
@@ -217,18 +240,23 @@ struct ChatRowView: View {
     let row: ChatRow
     let clientName: String
     let onPin: () -> Void
+    let onDelete: () -> Void
 
     var body: some View {
+        let pinTitle = row.chat.pinned ? "Открепить" : "Закрепить"
         HStack(spacing: 4) {
             info
             Spacer(minLength: 0)
             ActionIcon(
                 symbol: row.chat.pinned ? "pin.fill" : "pin",
-                help: row.chat.pinned ? "Открепить" : "Закрепить",
+                help: pinTitle,
                 size: 11,
                 action: onPin
             )
+            .accessibilityLabel(pinTitle)
             .foregroundStyle(row.chat.pinned ? Color.accentColor : Color.secondary)
+            ActionIcon(symbol: "trash", help: "Удалить RDP-сессию…", size: 11, action: onDelete)
+                .accessibilityLabel("Удалить RDP-сессию")
         }
     }
 
@@ -241,7 +269,7 @@ struct ChatRowView: View {
                 if !row.isActive {
                     Text("· окно закрыто")
                 } else if row.needsVisit {
-                    Text("· зайдите в окно один раз")
+                    Text("· двойной клик для перехода")
                 }
             }
             .font(.caption)

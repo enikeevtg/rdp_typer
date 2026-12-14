@@ -168,7 +168,7 @@ struct ChatSyncTests {
     @Test func sessionWithoutWindowIsActiveAndNeedsVisit() {
         store.sync(sessions: [session("A", nil)], settings: defaults, now: t())
         let row = store.rows[0]
-        #expect(row.isActive && row.needsVisit && !row.canSend)
+        #expect(row.isActive && row.needsVisit && row.canSend)
     }
 
     @Test func sessionWithoutWindowMatchesByTitleAndGetsBoundLater() {

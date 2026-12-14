@@ -114,13 +114,14 @@ public struct GlobalSettings: Codable, Hashable, Sendable {
     public var hotKeys: HotKeyBindings
     /// Перед набором включать в клиенте Unicode, после — вернуть исходный режим.
     public var switchKeyboardMode: Bool
-    /// Сколько последних сообщений хранить на чат.
+    /// Сколько последних незакреплённых сообщений хранить на чат.
     public var historyLimit: Int
     /// Текст длиннее — только после подтверждения.
     public var confirmThreshold: Int
     /// Через сколько дней удалять неактивный чат с историей.
     public var inactiveChatDays: Int
     public var launchAtLogin: Bool
+    public var credentialAuthentication: CredentialAuthenticationSettings
 
     public init(
         clients: [RDPClient] = [.windowsApp],
@@ -130,7 +131,8 @@ public struct GlobalSettings: Codable, Hashable, Sendable {
         historyLimit: Int = 11,
         confirmThreshold: Int = 2000,
         inactiveChatDays: Int = 30,
-        launchAtLogin: Bool = true
+        launchAtLogin: Bool = true,
+        credentialAuthentication: CredentialAuthenticationSettings = CredentialAuthenticationSettings()
     ) {
         self.clients = clients
         self.defaultChatSettings = defaultChatSettings
@@ -140,6 +142,7 @@ public struct GlobalSettings: Codable, Hashable, Sendable {
         self.confirmThreshold = confirmThreshold
         self.inactiveChatDays = inactiveChatDays
         self.launchAtLogin = launchAtLogin
+        self.credentialAuthentication = credentialAuthentication
     }
 }
 
@@ -148,6 +151,8 @@ public enum MessageSource: String, Codable, Sendable {
     case field
     /// Буфер обмена по сочетанию.
     case clipboard
+    /// Отметка о наборе учётных данных.
+    case credential
 }
 
 public enum DeliveryResult: Codable, Hashable, Sendable {
@@ -166,6 +171,9 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
     public var length: Int
     public var source: MessageSource
     public var result: DeliveryResult
+    /// Количество завершённых отправок, включая первую.
+    public internal(set) var sendCount: Int
+    public var pinnedAt: Date?
 
     public init(
         id: UUID = UUID(), date: Date, text: String?, length: Int, source: MessageSource, result: DeliveryResult
@@ -176,9 +184,12 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
         self.length = length
         self.source = source
         self.result = result
+        self.sendCount = result == .finished ? 1 : 0
     }
 
     public var isSecret: Bool { text == nil }
+    public var canReuseText: Bool { text != nil && source != .credential }
+    public var isPinned: Bool { pinnedAt != nil }
 }
 
 /// Чат — окно сессии RDP-клиента. Узнаётся по клиенту и заголовку окна.
@@ -264,6 +275,23 @@ extension GlobalSettings {
         confirmThreshold = try c.decodeIfPresent(Int.self, forKey: .confirmThreshold) ?? d.confirmThreshold
         inactiveChatDays = try c.decodeIfPresent(Int.self, forKey: .inactiveChatDays) ?? d.inactiveChatDays
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? d.launchAtLogin
+        credentialAuthentication =
+            try c.decodeIfPresent(CredentialAuthenticationSettings.self, forKey: .credentialAuthentication)
+            ?? d.credentialAuthentication
+    }
+}
+
+extension Message {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        date = try c.decode(Date.self, forKey: .date)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        length = try c.decode(Int.self, forKey: .length)
+        source = try c.decode(MessageSource.self, forKey: .source)
+        result = try c.decode(DeliveryResult.self, forKey: .result)
+        sendCount = try c.decodeIfPresent(Int.self, forKey: .sendCount) ?? (result == .finished ? 1 : 0)
+        pinnedAt = try c.decodeIfPresent(Date.self, forKey: .pinnedAt)
     }
 }
 

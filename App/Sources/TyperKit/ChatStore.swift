@@ -74,7 +74,9 @@ public final class ChatStore: ChatStoring {
 
     // MARK: Сведение с окнами
 
-    public func sync(sessions open: [SessionWindow], settings: GlobalSettings, now: Date) {
+    public func sync(
+        sessions open: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>
+    ) {
         let before = chats
         // Настройки новых чатов берутся по состоянию до этого sync: после него
         // у всех активных lastSeenAt одинаков и «последнего» не выбрать.
@@ -123,11 +125,31 @@ public final class ChatStore: ChatStoring {
         bindings = claimed.compactMapValues(\.window)
         sessions = claimed
 
-        // Неактивные: пустые — сразу, с историей — через inactiveChatDays.
+        // У сессии с учётными данными очищается старая история, а чат остаётся.
         let limit = TimeInterval(settings.inactiveChatDays) * 86_400
-        chats.removeAll { chat in
-            guard claimed[chat.id] == nil else { return false }
-            return chat.messages.isEmpty || now.timeIntervalSince(chat.lastSeenAt) > limit
+        chats = chats.compactMap { chat in
+            guard claimed[chat.id] == nil else { return chat }
+            let expired = now.timeIntervalSince(chat.lastSeenAt) > limit
+            guard retaining.contains(CredentialSession(chat)) else {
+                return chat.messages.isEmpty || expired ? nil : chat
+            }
+            guard expired else { return chat }
+            var retained = chat
+            retained.messages.removeAll()
+            retained.lastSentAt = nil
+            return retained
+        }
+        // Заголовок открытого чата мог измениться. Записи старого заголовка
+        // остаются доступны из списка, пока такое окно не появится снова.
+        let missing = retaining.subtracting(chats.map(CredentialSession.init)).sorted {
+            ($0.clientBundleID, $0.title) < ($1.clientBundleID, $1.title)
+        }
+        for session in missing {
+            chats.append(Chat(
+                clientBundleID: session.clientBundleID, title: session.title,
+                settings: Self.inheritedSettings(for: session.clientBundleID, in: snapshot, defaults: settings),
+                lastSeenAt: now
+            ))
         }
 
         persistAfterSync(before: before, now: now)
@@ -173,14 +195,43 @@ public final class ChatStore: ChatStoring {
     public func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) {
         guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
         chats[index].messages.append(message)
-        // Хотя бы одно сообщение остаётся всегда: иначе отметка пропала бы сразу.
-        let keep = max(limit, 1)
-        if chats[index].messages.count > keep {
-            chats[index].messages.removeFirst(chats[index].messages.count - keep)
-        }
+        trimHistory(&chats[index].messages, limit: limit)
         chats[index].lastSentAt = message.date
         chats[index].lastSeenAt = now
         save()
+    }
+
+    public func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date) {
+        guard let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
+            let messageIndex = chats[chatIndex].messages.firstIndex(where: { $0.id == messageID })
+        else { return }
+        chats[chatIndex].messages[messageIndex].result = result
+        if result == .finished {
+            chats[chatIndex].messages[messageIndex].sendCount += 1
+        }
+        chats[chatIndex].lastSentAt = now
+        chats[chatIndex].lastSeenAt = now
+        save()
+    }
+
+    public func setMessagePinnedAt(_ date: Date?, messageID: UUID, chatID: UUID, limit: Int) {
+        guard let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
+            let messageIndex = chats[chatIndex].messages.firstIndex(where: { $0.id == messageID }),
+            chats[chatIndex].messages[messageIndex].isPinned != (date != nil)
+        else { return }
+        chats[chatIndex].messages[messageIndex].pinnedAt = date
+        if date == nil { trimHistory(&chats[chatIndex].messages, limit: limit) }
+        save()
+    }
+
+    private func trimHistory(_ messages: inout [Message], limit: Int) {
+        var excess = messages.count(where: { !$0.isPinned }) - max(limit, 1)
+        guard excess > 0 else { return }
+        messages.removeAll { message in
+            guard excess > 0, !message.isPinned else { return false }
+            excess -= 1
+            return true
+        }
     }
 
     public func deleteMessage(_ messageID: UUID, in chatID: UUID) {

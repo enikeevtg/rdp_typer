@@ -17,12 +17,26 @@ struct SettingsStoreTests {
         changed.historyLimit = 25
         changed.inactiveChatDays = 7
         changed.launchAtLogin = false
+        changed.credentialAuthentication.afterOpening = false
+        changed.credentialAuthentication.afterInactivity = true
+        changed.credentialAuthentication.mode = .always
         changed.defaultChatSettings = ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 10, holdMs: 5)
         changed.hotKeys.typeClipboard = HotKey(keyCode: 0, modifiers: HotKey.command)
         changed.clients.append(RDPClient(bundleID: "x.y", name: "Икс", serviceWindowTitles: ["Меню"], hasKeyboardModes: false))
         store.update(changed)
         #expect(store.settings == changed)
         #expect(SettingsStore(fileURL: url).settings == changed)
+    }
+
+    @Test func authenticationSettingsWithoutInactivityKeepExistingChoices() throws {
+        let data = Data("""
+            {"credentialAuthentication":{"afterOpening":false,"afterSystemUnlock":true,"mode":"never"}}
+            """.utf8)
+        let settings = try JSONFile.makeDecoder().decode(GlobalSettings.self, from: data).credentialAuthentication
+        #expect(!settings.afterOpening)
+        #expect(settings.afterSystemUnlock)
+        #expect(!settings.afterInactivity)
+        #expect(settings.mode == .never)
     }
 
     @Test func brokenFileGivesDefaultsAndIsMovedAside() throws {

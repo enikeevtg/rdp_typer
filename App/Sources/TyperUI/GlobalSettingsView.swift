@@ -1,6 +1,5 @@
-// Окно глобальных настроек (сцена Settings). Правки копятся в черновике и
-// применяются кнопкой «Сохранить»: при сохранении перерегистрируются
-// сочетания и пересобирается список чатов.
+// Окно глобальных настроек. Изменения применяются сразу, текстовые поля
+// клиента — по завершении редактирования.
 
 import AppKit
 import SwiftUI
@@ -10,6 +9,7 @@ public struct GlobalSettingsView: View {
     @Bindable private var model: AppModel
     @State private var draft: GlobalSettings
     @State private var clients: [EditableClient]
+    @FocusState private var clientField: ClientTextField?
 
     public init(model: AppModel) {
         self.model = model
@@ -28,48 +28,46 @@ public struct GlobalSettingsView: View {
         draft.hotKeys.typeClipboard == draft.hotKeys.typeClipboardSecret
     }
 
-    public var body: some View {
-        VStack(spacing: 0) {
-            Form {
-                clientsSection
-                Section("Настройки нового чата") {
-                    ChatSettingsForm(settings: $draft.defaultChatSettings)
-                    Text("Для первого чата клиента. Следующие чаты берут настройки последнего чата того же клиента.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                hotKeysSection
-                typingSection
-                historySection
-                Section {
-                    Toggle("Открывать при входе в систему", isOn: $draft.launchAtLogin)
-                    if let error = model.loginItemError {
-                        errorText(error)
-                    }
-                }
-            }
-            .formStyle(.grouped)
-            Divider()
-            HStack {
-                if hotKeysCollide {
-                    errorText("Сочетания совпадают")
-                }
-                Spacer()
-                Button("Отменить") { reset() }
-                    .disabled(edited == model.settings)
-                Button("Сохранить") { model.saveSettings(edited) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(edited == model.settings || hotKeysCollide)
-            }
-            .padding(12)
-        }
-        .frame(minWidth: 560, idealWidth: 600, minHeight: 520, idealHeight: 680)
-        .onChange(of: model.settings) { reset() }
+    private var hasInvalidClients: Bool {
+        let bundleIDs = clients.map { $0.result.bundleID }
+        return bundleIDs.contains("") || Set(bundleIDs).count != bundleIDs.count
     }
 
-    private func reset() {
-        draft = model.settings
-        clients = model.settings.clients.map(EditableClient.init)
+    public var body: some View {
+        Form {
+            clientsSection
+            Section("Настройки новой RDP-сессии") {
+                ChatSettingsForm(settings: $draft.defaultChatSettings)
+                Text("Для первой RDP-сессии клиента. Новые сессии наследуют настройки последней использованной сессии этого клиента.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            hotKeysSection
+            typingSection
+            historySection
+            credentialAuthenticationSection
+            Section {
+                Toggle("Открывать при входе в систему", isOn: $draft.launchAtLogin)
+                if let error = model.loginItemError {
+                    errorText(error)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 560, idealWidth: 600, minHeight: 520, idealHeight: 680)
+        .onChange(of: edited) { applyChanges(includingClients: clientField == nil) }
+        .onChange(of: clientField) { previous, _ in
+            if previous != nil { applyChanges(includingClients: true) }
+        }
+        .onSubmit { clientField = nil }
+        .onDisappear { applyChanges(includingClients: true) }
+    }
+
+    private func applyChanges(includingClients: Bool) {
+        var changes = edited
+        if !includingClients || hasInvalidClients { changes.clients = model.settings.clients }
+        if hotKeysCollide { changes.hotKeys = model.settings.hotKeys }
+        if changes != model.settings { model.saveSettings(changes) }
     }
 
     private func errorText(_ text: String) -> some View {
@@ -83,11 +81,12 @@ public struct GlobalSettingsView: View {
     private var clientsSection: some View {
         Section {
             if clients.isEmpty {
-                Text("Нет клиентов — чатов не будет.")
+                Text("Добавьте RDP-клиент, чтобы увидеть его сессии.")
                     .foregroundStyle(.secondary)
             }
             ForEach($clients) { $client in
-                ClientEditor(client: $client) {
+                ClientEditor(client: $client, focusedField: $clientField) {
+                    clientField = nil
                     clients.removeAll { $0.id == client.id }
                 }
             }
@@ -98,6 +97,7 @@ public struct GlobalSettingsView: View {
                 }
                 ForEach(apps, id: \.bundleID) { app in
                     Button(app.name) {
+                        clientField = nil
                         clients.append(EditableClient(RDPClient(
                             bundleID: app.bundleID, name: app.name, serviceWindowTitles: [], hasKeyboardModes: false
                         )))
@@ -107,7 +107,10 @@ public struct GlobalSettingsView: View {
         } header: {
             Text("RDP-клиенты")
         } footer: {
-            Text("Окна сессий этих приложений становятся чатами. Служебные окна (список подключений, настройки) — не чаты.")
+            if hasInvalidClients {
+                errorText("У каждого RDP-клиента должен быть свой Bundle ID.")
+            }
+            Text("В список RDP-сессий попадают окна подключений этих приложений. Укажите заголовки служебных окон, которые нужно пропускать.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -144,6 +147,7 @@ public struct GlobalSettingsView: View {
                     }
                 }
             }
+            if hotKeysCollide { errorText("Сочетания совпадают") }
             Text("Набор начнётся, когда отпущены все клавиши сочетания.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -174,16 +178,51 @@ public struct GlobalSettingsView: View {
     private var historySection: some View {
         Section("История") {
             Stepper(value: $draft.historyLimit, in: 1...200) {
-                LabeledContent("Хранить сообщений на чат", value: Texts.number(draft.historyLimit))
+                LabeledContent("Хранить незакреплённых сообщений на сессию", value: Texts.number(draft.historyLimit))
             }
             Stepper(value: $draft.inactiveChatDays, in: 1...365) {
                 LabeledContent(
-                    "Удалять закрытые чаты через",
+                    "Удалять закрытые RDP-сессии через",
                     value: "\(draft.inactiveChatDays) \(Texts.plural(draft.inactiveChatDays, "день", "дня", "дней"))"
                 )
             }
         }
     }
+
+    private var credentialAuthenticationSection: some View {
+        let mode = draft.credentialAuthentication.mode
+        return Section {
+            Toggle("После открытия приложения", isOn: $draft.credentialAuthentication.afterOpening)
+                .disabled(mode != .events)
+            Toggle("После входа в систему", isOn: $draft.credentialAuthentication.afterSystemUnlock)
+                .disabled(mode != .events)
+            Toggle(
+                "После \(CredentialAuthenticationSettings.inactivityMinutes) минут без использования учётных данных",
+                isOn: $draft.credentialAuthentication.afterInactivity
+            )
+            .disabled(mode != .events)
+            Toggle("Всегда", isOn: authenticationOverride(.always))
+                .disabled(mode == .never)
+            Toggle("Никогда", isOn: authenticationOverride(.never))
+                .disabled(mode == .always)
+        } header: {
+            Text("Запрос Touch ID или пароля macOS")
+        } footer: {
+            Text("Подтверждение запрашивается при нажатии на ключ в шапке чата.")
+        }
+        .toggleStyle(.switch)
+    }
+
+    private func authenticationOverride(_ mode: CredentialAuthenticationMode) -> Binding<Bool> {
+        Binding(
+            get: { draft.credentialAuthentication.mode == mode },
+            set: { draft.credentialAuthentication.mode = $0 ? mode : .events }
+        )
+    }
+}
+
+enum ClientTextField: Hashable {
+    case name(UUID), bundleID(UUID), windowTitles(UUID)
 }
 
 /// Клиент в редакторе: свой номер строки (bundle id правится) и текст
@@ -216,6 +255,7 @@ struct EditableClient: Identifiable {
 
 struct ClientEditor: View {
     @Binding var client: EditableClient
+    let focusedField: FocusState<ClientTextField?>.Binding
     let onDelete: () -> Void
 
     var body: some View {
@@ -223,6 +263,7 @@ struct ClientEditor: View {
             HStack {
                 TextField("Название", text: $client.name)
                     .font(.headline)
+                    .focused(focusedField, equals: .name(client.id))
                 Button(role: .destructive, action: onDelete) {
                     Image(systemName: "trash")
                 }
@@ -231,7 +272,9 @@ struct ClientEditor: View {
             }
             TextField("Bundle ID", text: $client.bundleID)
                 .font(.system(.body, design: .monospaced))
+                .focused(focusedField, equals: .bundleID(client.id))
             TextField("Служебные окна, через запятую", text: $client.titlesText)
+                .focused(focusedField, equals: .windowTitles(client.id))
             Toggle("Есть режимы клавиатуры (Unicode/Scancode)", isOn: $client.hasKeyboardModes)
         }
         .padding(.vertical, 4)

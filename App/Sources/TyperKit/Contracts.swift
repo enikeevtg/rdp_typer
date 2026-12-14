@@ -44,9 +44,9 @@ public struct ChatRow: Identifiable, Hashable, Sendable {
 
     public var id: UUID { chat.id }
     public var isActive: Bool { session != nil }
-    /// Можно отправить: окно открыто и запомнено.
-    public var canSend: Bool { session?.window != nil }
-    /// Окно открыто, но не запомнено: «зайдите в окно один раз».
+    /// В открытую сессию можно отправить по ссылке на окно или по заголовку.
+    public var canSend: Bool { isActive }
+    /// У открытой сессии пока известен только заголовок.
     public var needsVisit: Bool { session != nil && session?.window == nil }
 }
 
@@ -57,15 +57,25 @@ public protocol ChatStoring: AnyObject {
     var rows: [ChatRow] { get }
     /// Сводит чаты с открытыми окнами: находит или создаёт чаты, обновляет
     /// заголовки, удаляет пустые неактивные и старые неактивные с историей.
-    func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date)
+    func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>)
     /// Чат открытого окна (для сочетания).
     func row(for session: SessionWindow) -> ChatRow?
-    /// Добавляет сообщение и обрезает историю до `limit` последних.
+    /// Добавляет сообщение и оставляет до `limit` последних незакреплённых сообщений.
     func append(_ message: Message, to chatID: UUID, limit: Int, now: Date)
+    /// Обновляет результат повторной отправки существующего сообщения.
+    func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date)
+    /// Закрепляет сообщение. При снятии закрепления снова применяется лимит.
+    func setMessagePinnedAt(_ date: Date?, messageID: UUID, chatID: UUID, limit: Int)
     func deleteMessage(_ messageID: UUID, in chatID: UUID)
     func deleteChat(_ chatID: UUID)
     func setPinned(_ pinned: Bool, chatID: UUID)
     func updateSettings(_ settings: ChatSettings, chatID: UUID)
+}
+
+extension ChatStoring {
+    public func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date) {
+        sync(sessions: sessions, settings: settings, now: now, retaining: [])
+    }
 }
 
 @MainActor
@@ -83,6 +93,8 @@ public protocol WindowService: AnyObject {
     func configure(clients: [RDPClient])
     /// Сессия, окно которой сейчас впереди; nil — впереди не окно сессии.
     func frontmostSession() -> SessionWindow?
+    /// Проверка перед набором учётных данных. Сам список сессий не меняется.
+    func isFocused(_ window: WindowRef, in session: CredentialSession) -> Bool
     /// Делает окно главным, поднимает и активирует клиент — macOS
     /// переключает рабочий стол. `completion(true)` — окно в фокусе.
     func raise(_ window: WindowRef, completion: @escaping (Bool) -> Void)
@@ -92,6 +104,11 @@ public protocol WindowService: AnyObject {
 }
 
 extension WindowService {
+    public func isFocused(_ window: WindowRef, in session: CredentialSession) -> Bool {
+        guard let focused = frontmostSession() else { return false }
+        return focused.window == window && focused.clientBundleID == session.clientBundleID && focused.title == session.title
+    }
+
     /// Возвращает ссылку на окно, фокус которого подтверждён.
     public func raise(_ session: SessionWindow, completion: @escaping (Result<WindowRef, WindowLookupError>) -> Void) {
         if let window = session.window {
@@ -115,10 +132,15 @@ public struct TypingRequest: Sendable {
     public var switchKeyboardMode: Bool
     /// Набор по сочетанию: ждать, пока отпущены модификаторы.
     public var waitForModifierRelease: Bool
+    /// Готовые шаги для учётных данных, в обход правил обработки обычного текста.
+    public var credentialSteps: [TypingStep]?
+    /// Набор учётных данных прекращается, как только цель перестаёт быть в фокусе.
+    public var verifyFocus: (@MainActor @Sendable () -> Bool)?
 
     public init(
         text: String, settings: ChatSettings, client: RDPClient, clientPID: Int32,
-        switchKeyboardMode: Bool, waitForModifierRelease: Bool
+        switchKeyboardMode: Bool, waitForModifierRelease: Bool,
+        credentialSteps: [TypingStep]? = nil, verifyFocus: (@MainActor @Sendable () -> Bool)? = nil
     ) {
         self.text = text
         self.settings = settings
@@ -126,6 +148,8 @@ public struct TypingRequest: Sendable {
         self.clientPID = clientPID
         self.switchKeyboardMode = switchKeyboardMode
         self.waitForModifierRelease = waitForModifierRelease
+        self.credentialSteps = credentialSteps
+        self.verifyFocus = verifyFocus
     }
 }
 

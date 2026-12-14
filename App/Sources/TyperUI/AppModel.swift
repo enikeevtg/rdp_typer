@@ -36,7 +36,7 @@ struct FrontApplication {
 struct Delivery {
     enum Target {
         /// Поднять окно и набрать в него.
-        case raise(TyperKit.WindowRef)
+        case raise(SessionWindow)
         /// Набрать в то, что сейчас впереди.
         case front(pid: Int32)
         /// Набирать некуда.
@@ -44,9 +44,20 @@ struct Delivery {
     }
 
     struct History {
+        enum Entry {
+            case new(secret: Bool, source: MessageSource)
+            case resend(messageID: UUID)
+        }
+
         var chatID: UUID
-        var secret: Bool
-        var source: MessageSource
+        var entry: Entry
+    }
+
+    struct CredentialInput {
+        var chatID: UUID
+        var session: CredentialSession
+        var steps: [TypingStep]
+        var historyName: String?
     }
 
     var text: String
@@ -61,6 +72,7 @@ struct Delivery {
     var history: History?
     /// Чат, чьё поле очистить, когда окно вышло вперёд.
     var draftChatID: UUID?
+    var credential: CredentialInput? = nil
 }
 
 @MainActor
@@ -70,12 +82,27 @@ public final class AppModel {
 
     /// Строки списка чатов в порядке хранилища.
     public private(set) var rows: [ChatRow] = []
-    public var selectedChatID: UUID?
+    public var selectedChatID: UUID? {
+        didSet { if selectedChatID != nil { hasClearedChatSelection = false } }
+    }
+    private var hasClearedChatSelection = false
+    public let credentials: CredentialAccess?
     /// Черновики полей и замки «без сохранения» по чатам — только в памяти.
     private var drafts: [UUID: String] = [:]
     private var secretLocks: Set<UUID> = []
     /// Идёт отправка: подъём окна или набор.
     public private(set) var isTyping = false
+    private var isShowingSessionWindow = false
+    private var cancelledWhileFocusing = false
+    private var isTypingCredentials = false {
+        didSet {
+            if isTypingCredentials {
+                cancelCredentialIdleTimer()
+            } else if oldValue && credentials?.isUnlocked == true {
+                renewCredentialIdleTimer()
+            }
+        }
+    }
     public private(set) var progress: TypingProgress?
     public private(set) var errorMessage: String?
     public private(set) var pendingConfirmation: LongTextConfirmation?
@@ -91,6 +118,9 @@ public final class AppModel {
     @ObservationIgnored public var onOpenMainWindow: (() -> Void)?
     /// Показать окно настроек (задаёт точка входа).
     @ObservationIgnored public var onOpenSettings: (() -> Void)?
+    @ObservationIgnored public var onOpenCredentialSettings: ((CredentialEditor) -> Void)?
+    @ObservationIgnored public var onCloseCredentialSettings: (() -> Void)?
+    @ObservationIgnored public var onLockCredentialAccess: (() -> Void)?
     /// Приложение впереди; подменяется в тестах.
     @ObservationIgnored var frontmostApplication: () -> FrontApplication? = {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
@@ -111,11 +141,15 @@ public final class AppModel {
     @ObservationIgnored private let loginItem: LoginItemService
     @ObservationIgnored private let clipboard: ClipboardService
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored var credentialNow: () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored private var lastCredentialActivity: ContinuousClock.Instant?
+    @ObservationIgnored private var credentialIdleTask: Task<Void, Never>?
 
     public init(
         chats: ChatStoring, settings: SettingsStoring, windows: WindowService, typing: TypingService,
         hotKeys: HotKeyService, permissions: PermissionsService, statusBar: StatusBarService,
-        loginItem: LoginItemService, clipboard: ClipboardService, now: @escaping () -> Date = Date.init
+        loginItem: LoginItemService, clipboard: ClipboardService, credentials: CredentialAccess? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
         self.chats = chats
         self.settingsStore = settings
@@ -126,6 +160,7 @@ public final class AppModel {
         self.statusBar = statusBar
         self.loginItem = loginItem
         self.clipboard = clipboard
+        self.credentials = credentials
         self.now = now
         self.settings = settings.settings
         self.permissions = permissions.state
@@ -159,6 +194,11 @@ public final class AppModel {
 
     public var selectedRow: ChatRow? { selectedChatID.flatMap(row) }
 
+    public func clearChatSelection() {
+        hasClearedChatSelection = true
+        selectedChatID = nil
+    }
+
     public func row(_ chatID: UUID) -> ChatRow? { rows.first { $0.id == chatID } }
 
     public func clientName(for bundleID: String) -> String {
@@ -171,7 +211,28 @@ public final class AppModel {
     }
 
     /// Удаляет чат с историей. Окно открыто — чат тут же появится пустым.
-    public func deleteChat(_ chatID: UUID) {
+    public func deleteChat(
+        _ chatID: UUID, expectedSession: CredentialSession? = nil, expectedCredentialCount: Int? = nil
+    ) {
+        guard let row = row(chatID) else { return }
+        let session = CredentialSession(row.chat)
+        let count = credentialCount(for: session)
+        guard expectedSession.map({ $0 == session }) != false, expectedCredentialCount.map({ $0 == count }) != false else {
+            errorMessage = "Сессия или её учётные данные изменились. Откройте диалог удаления заново."
+            return
+        }
+        if count > 0 {
+            do {
+                try credentials?.store.remove(session)
+            } catch {
+                errorMessage = Texts.credentialError(error)
+                return
+            }
+        }
+        if credentials?.editor?.session == session {
+            closeCredentialSettings()
+            onCloseCredentialSettings?()
+        }
         chats.deleteChat(chatID)
         drafts[chatID] = nil
         secretLocks.remove(chatID)
@@ -184,7 +245,10 @@ public final class AppModel {
     }
 
     private func syncSessions() {
-        chats.sync(sessions: windows.sessions, settings: settings, now: now())
+        chats.sync(
+            sessions: windows.sessions, settings: settings, now: now(),
+            retaining: credentials?.store.sessions ?? []
+        )
         refreshRows()
     }
 
@@ -194,6 +258,7 @@ public final class AppModel {
         drafts = drafts.filter { ids.contains($0.key) }
         secretLocks = secretLocks.intersection(ids)
         if let selected = selectedChatID, ids.contains(selected) { return }
+        if hasClearedChatSelection { return }
         selectedChatID = rows.first?.id
     }
 
@@ -213,20 +278,160 @@ public final class AppModel {
 
     /// Почему в чат сейчас нельзя отправить; nil — можно.
     public func sendBlockReason(chatID: UUID) -> String? {
-        guard let row = row(chatID) else { return "Чат удалён" }
+        guard let row = row(chatID) else { return "Запись RDP-сессии удалена" }
         if isTyping { return "Идёт набор" }
+        if isShowingSessionWindow { return "Идёт переход к окну сессии" }
         if !permissions.accessibility { return "Нет разрешения «Универсальный доступ»" }
         if !row.isActive { return "Окно сессии закрыто" }
-        if row.needsVisit { return "Зайдите в окно сессии один раз — тогда приложение его запомнит" }
         return nil
     }
 
     public func canSend(chatID: UUID) -> Bool { sendBlockReason(chatID: chatID) == nil }
 
-    /// Кнопка отправки неактивна только у сессии, в окно которой ещё не
-    /// заходили; в остальных случаях отказ объясняется при нажатии.
-    public func isSendDisabled(chatID: UUID) -> Bool {
-        row(chatID)?.needsVisit ?? true
+    // MARK: Учётные данные
+
+    func credentialCount(for session: CredentialSession) -> Int {
+        credentials?.store.count(for: session) ?? 0
+    }
+
+    func unlockCredentials() async -> Bool {
+        guard credentials?.isAuthenticating != true else { return false }
+        lockCredentialsIfIdle()
+        do {
+            guard try await credentials?.unlock(using: settings.credentialAuthentication) == true else { return false }
+            renewCredentialIdleTimer()
+            return true
+        } catch CredentialAccess.Failure.storageUnavailable {
+            errorMessage = Texts.credentialError(CredentialAccess.Failure.storageUnavailable)
+            return false
+        } catch {
+            errorMessage = "Не удалось подтвердить доступ к учётным данным: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func lockCredentials(after event: CredentialAuthenticationEvent = .systemUnlock) {
+        cancelCredentialIdleTimer()
+        credentials?.lock(after: event)
+        if isTypingCredentials { stop() }
+        onLockCredentialAccess?()
+    }
+
+    @discardableResult
+    func noteCredentialActivity() -> Bool {
+        lockCredentialsIfIdle()
+        guard credentials?.isUnlocked == true else { return false }
+        renewCredentialIdleTimer()
+        return true
+    }
+
+    private var credentialIdleDeadline: ContinuousClock.Instant? {
+        let policy = settings.credentialAuthentication
+        guard policy.mode == .events, policy.afterInactivity, let lastCredentialActivity else { return nil }
+        return lastCredentialActivity.advanced(by: .seconds(CredentialAuthenticationSettings.inactivityMinutes * 60))
+    }
+
+    private func lockCredentialsIfIdle() {
+        guard !isTypingCredentials, let deadline = credentialIdleDeadline, credentialNow() >= deadline
+        else { return }
+        lastCredentialActivity = nil
+        lockCredentials(after: .inactivity)
+    }
+
+    private func renewCredentialIdleTimer() {
+        lastCredentialActivity = credentialNow()
+        scheduleCredentialIdleTimer()
+    }
+
+    private func cancelCredentialIdleTimer() {
+        credentialIdleTask?.cancel()
+        credentialIdleTask = nil
+    }
+
+    private func scheduleCredentialIdleTimer() {
+        cancelCredentialIdleTimer()
+        guard !isTypingCredentials, credentials?.isUnlocked == true, let deadline = credentialIdleDeadline else { return }
+        if credentialNow() >= deadline {
+            lockCredentialsIfIdle()
+            return
+        }
+        credentialIdleTask = Task { [weak self] in
+            do {
+                try await ContinuousClock().sleep(until: deadline)
+                guard !Task.isCancelled else { return }
+                self?.lockCredentialsIfIdle()
+            } catch {
+                return
+            }
+        }
+    }
+
+    func credentialChoices(for session: CredentialSession) -> [CredentialChoice]? {
+        do {
+            return try credentials?.choices(for: session)
+        } catch {
+            errorMessage = Texts.credentialError(error)
+            return nil
+        }
+    }
+
+    func openCredentialSettings(for session: CredentialSession) {
+        guard noteCredentialActivity() else { return }
+        do {
+            if let editor = try credentials?.openEditor(for: session) {
+                onOpenCredentialSettings?(editor)
+            }
+        } catch {
+            errorMessage = Texts.credentialError(error)
+        }
+    }
+
+    public func closeCredentialSettings() {
+        credentials?.closeEditor()
+    }
+
+    func saveCredentialSelection(in editor: CredentialEditor) throws {
+        guard let credentials, noteCredentialActivity() else { throw CredentialAccess.Failure.locked }
+        try credentials.saveSelection(in: editor)
+        syncSessions()
+    }
+
+    func removeCredential(_ id: UUID, in editor: CredentialEditor) throws {
+        guard let credentials, noteCredentialActivity() else { throw CredentialAccess.Failure.locked }
+        try credentials.remove(id, in: editor)
+        syncSessions()
+    }
+
+    func sendCredential(_ id: UUID, chatID: UUID, session: CredentialSession) {
+        guard pendingConfirmation == nil, !isTyping, let row = row(chatID),
+              CredentialSession(row.chat) == session, let window = row.session
+        else { return }
+        if let reason = sendBlockReason(chatID: chatID) {
+            errorMessage = reason
+            return
+        }
+        guard noteCredentialActivity() else { return }
+        do {
+            guard let record = try credentials?.records(for: session).first(where: { $0.id == id }) else { return }
+            let target = Delivery.Target.raise(window)
+            perform(Delivery(
+                text: "",
+                settings: row.chat.settings,
+                client: client(for: session.clientBundleID),
+                target: target,
+                confirmedTarget: target,
+                switchKeyboardMode: settings.switchKeyboardMode,
+                waitForModifierRelease: false,
+                history: nil,
+                draftChatID: nil,
+                credential: Delivery.CredentialInput(
+                    chatID: chatID, session: session, steps: record.typingSteps,
+                    historyName: record.recordsHistory ? record.name : nil
+                )
+            ), target: target)
+        } catch {
+            errorMessage = Texts.credentialError(error)
+        }
     }
 
     /// Отправка из поля. `secret` — ⌥⌘Enter; глазик у поля действует так же.
@@ -238,32 +443,52 @@ public final class AppModel {
             errorMessage = "Не отправлено: \(reason.prefix(1).lowercased())\(reason.dropFirst())"
             return
         }
-        deliver(text, to: chatID, secret: secret || isSecretLocked(chatID), clearsDraft: true)
+        deliver(
+            text,
+            history: .init(chatID: chatID, entry: .new(secret: secret || isSecretLocked(chatID), source: .field)),
+            clearsDraft: true
+        )
     }
 
     /// Поднять окно чата без набора.
     public func canShowSessionWindow(chatID: UUID) -> Bool {
-        !isTyping && row(chatID)?.session?.window != nil
+        !isTyping && !isShowingSessionWindow && pendingConfirmation == nil
+            && permissions.accessibility && row(chatID)?.isActive == true
     }
 
     public func showSessionWindow(chatID: UUID) {
-        guard canShowSessionWindow(chatID: chatID), let window = row(chatID)?.session?.window else { return }
+        guard canShowSessionWindow(chatID: chatID), let session = row(chatID)?.session else { return }
         errorMessage = nil
-        windows.raise(window) { [weak self] focused in
-            if !focused { self?.errorMessage = "Окно не вышло вперёд" }
+        isShowingSessionWindow = true
+        windows.raise(session) { [weak self] result in
+            guard let self else { return }
+            isShowingSessionWindow = false
+            if case .failure(let error) = result { report(error, for: session) }
         }
+    }
+
+    private func report(_ error: WindowLookupError, for session: SessionWindow) {
+        switch error {
+        case .ambiguous:
+            errorMessage = "Несколько окон с названием «\(session.title)». Откройте нужное окно вручную."
+        case .unavailable:
+            errorMessage = "Не удалось найти окно «\(session.title)». Откройте его вручную."
+        case .focusFailed:
+            errorMessage = "Окно не вышло вперёд"
+        }
+        if frontmostApplication()?.bundleID == session.clientBundleID { onOpenMainWindow?() }
     }
 
     // MARK: История
 
     private func message(_ messageID: UUID, in chatID: UUID) -> Message? {
-        row(chatID)?.chat.messages.first { $0.id == messageID }
+        row(chatID)?.chat.messages.first { $0.id == messageID && $0.canReuseText }
     }
 
     /// Отправить текст сообщения ещё раз в окно чата.
     public func resend(messageID: UUID, chatID: UUID) {
         guard let text = message(messageID, in: chatID)?.text, !text.isEmpty else { return }
-        deliver(text, to: chatID, secret: false, clearsDraft: false)
+        deliver(text, history: .init(chatID: chatID, entry: .resend(messageID: messageID)), clearsDraft: false)
     }
 
     /// Текст сообщения — в поле ввода (вместо черновика), чтобы поправить.
@@ -278,6 +503,11 @@ public final class AppModel {
         NSPasteboard.general.setString(text, forType: .string)
     }
 
+    public func setMessagePinned(_ pinned: Bool, messageID: UUID, chatID: UUID) {
+        chats.setMessagePinnedAt(pinned ? now() : nil, messageID: messageID, chatID: chatID, limit: settings.historyLimit)
+        refreshRows()
+    }
+
     public func deleteMessage(messageID: UUID, chatID: UUID) {
         chats.deleteMessage(messageID, in: chatID)
         refreshRows()
@@ -285,9 +515,10 @@ public final class AppModel {
 
     // MARK: Отправка
 
-    private func deliver(_ text: String, to chatID: UUID, secret: Bool, clearsDraft: Bool) {
-        guard canSend(chatID: chatID), let row = row(chatID), let window = row.session?.window else { return }
-        let target = Delivery.Target.raise(window)
+    private func deliver(_ text: String, history: Delivery.History, clearsDraft: Bool) {
+        let chatID = history.chatID
+        guard canSend(chatID: chatID), let row = row(chatID), let session = row.session else { return }
+        let target = Delivery.Target.raise(session)
         request(
             Delivery(
                 text: text,
@@ -297,7 +528,7 @@ public final class AppModel {
                 confirmedTarget: target,
                 switchKeyboardMode: settings.switchKeyboardMode,
                 waitForModifierRelease: false,
-                history: .init(chatID: chatID, secret: secret, source: .field),
+                history: history,
                 draftChatID: clearsDraft ? chatID : nil
             ),
             fromHotKey: false
@@ -342,32 +573,50 @@ public final class AppModel {
             errorMessage = "Набор отменён: сочетание нажато не в окне сессии, вернуть это окно нельзя"
         case .front(let pid):
             type(delivery, pid: pid)
-        case .raise(let window):
+        case .raise(let session):
             isTyping = true
+            isTypingCredentials = delivery.credential != nil
             errorMessage = nil
-            windows.raise(window) { [weak self] focused in
+            cancelledWhileFocusing = false
+            windows.raise(session) { [weak self] result in
                 guard let self else { return }
-                guard focused else {
+                guard !cancelledWhileFocusing else {
                     isTyping = false
-                    errorMessage = "Окно не вышло вперёд"
+                    isTypingCredentials = false
                     return
                 }
-                if let chatID = delivery.draftChatID {
+                let window: TyperKit.WindowRef
+                switch result {
+                case .failure(let error):
+                    isTyping = false
+                    isTypingCredentials = false
+                    report(error, for: session)
+                    return
+                case .success(let focused):
+                    window = focused
+                }
+                if let id = delivery.credential?.chatID ?? delivery.history?.chatID, row(id)?.session?.window != window {
+                    isTyping = false
+                    isTypingCredentials = false
+                    report(.unavailable, for: session)
+                    return
+                }
+                if let chatID = delivery.draftChatID, drafts[chatID] == delivery.text {
                     drafts[chatID] = nil
                     secretLocks.remove(chatID)
                 }
-                type(delivery, pid: window.pid)
+                type(delivery, pid: window.pid, focusedWindow: window)
             }
         }
     }
 
-    private func type(_ delivery: Delivery, pid: Int32) {
+    private func type(_ delivery: Delivery, pid: Int32, focusedWindow: TyperKit.WindowRef? = nil) {
         isTyping = true
         errorMessage = nil
-        let total = delivery.text.count
+        let total = delivery.credential?.steps.count ?? delivery.text.count
         progress = TypingProgress(typed: 0, total: total)
         statusBar.showProgress(typed: 0, total: total)
-        let request = TypingRequest(
+        var request = TypingRequest(
             text: delivery.text,
             settings: delivery.settings,
             client: delivery.client,
@@ -375,6 +624,14 @@ public final class AppModel {
             switchKeyboardMode: delivery.switchKeyboardMode,
             waitForModifierRelease: delivery.waitForModifierRelease
         )
+        if let credential = delivery.credential, let focusedWindow {
+            let session = credential.session
+            request.credentialSteps = credential.steps
+            request.verifyFocus = { [weak self] in
+                guard let self, credentials?.isUnlocked == true else { return false }
+                return windows.isFocused(focusedWindow, in: session)
+            }
+        }
         typing.type(request) { [weak self] result in
             self?.finish(delivery, result: result)
         }
@@ -382,17 +639,36 @@ public final class AppModel {
 
     private func finish(_ delivery: Delivery, result: DeliveryResult) {
         isTyping = false
+        isTypingCredentials = false
         progress = nil
         statusBar.showIdle()
-        if let history = delivery.history {
-            let message = Message(
-                date: now(),
-                text: history.secret ? nil : delivery.text,
-                length: delivery.text.count,
-                source: history.source,
-                result: result
-            )
-            chats.append(message, to: history.chatID, limit: settings.historyLimit, now: now())
+        if let credential = delivery.credential {
+            if result == .finished, let name = credential.historyName {
+                let date = now()
+                let message = Message(
+                    date: date, text: "Введены учётные данные «\(name)»",
+                    length: 0, source: .credential, result: .finished
+                )
+                chats.append(message, to: credential.chatID, limit: settings.historyLimit, now: date)
+                refreshRows()
+            } else if case .stopped(_, let reason) = result {
+                errorMessage = "Ввод учётных данных остановлен: \(reason). Проверьте поля в окне сессии."
+            }
+        } else if let history = delivery.history {
+            let date = now()
+            switch history.entry {
+            case let .new(secret, source):
+                let message = Message(
+                    date: date,
+                    text: secret ? nil : delivery.text,
+                    length: delivery.text.count,
+                    source: source,
+                    result: result
+                )
+                chats.append(message, to: history.chatID, limit: settings.historyLimit, now: date)
+            case .resend(let messageID):
+                chats.recordResend(result, messageID: messageID, chatID: history.chatID, now: date)
+            }
             refreshRows()
         }
         if case .failed(let reason) = result {
@@ -401,6 +677,7 @@ public final class AppModel {
     }
 
     public func stop() {
+        if isTyping && progress == nil { cancelledWhileFocusing = true }
         typing.stop()
     }
 
@@ -427,7 +704,7 @@ public final class AppModel {
 
     /// Набор буфера обмена в окно впереди.
     func handleHotKey(_ action: HotKeyAction) {
-        guard !isRecordingHotKey, !isTyping else { return }
+        guard !isRecordingHotKey, !isTyping, !isShowingSessionWindow else { return }
         guard let text = clipboard.readString(), !text.isEmpty else { return }
         let secret = action == .typeClipboardSecret
 
@@ -441,10 +718,10 @@ public final class AppModel {
                         settings: row.chat.settings,
                         client: client(for: session.clientBundleID),
                         target: .front(pid: pid),
-                        confirmedTarget: session.window.map { .raise($0) } ?? .none,
+                        confirmedTarget: session.window == nil ? .none : .raise(session),
                         switchKeyboardMode: settings.switchKeyboardMode,
                         waitForModifierRelease: true,
-                        history: .init(chatID: row.id, secret: secret, source: .clipboard),
+                        history: .init(chatID: row.id, entry: .new(secret: secret, source: .clipboard)),
                         draftChatID: nil
                     ),
                     fromHotKey: true
@@ -479,12 +756,15 @@ public final class AppModel {
     // MARK: Настройки
 
     public func saveSettings(_ newSettings: GlobalSettings) {
+        let previous = settings
         settingsStore.update(newSettings)
         settings = settingsStore.settings
-        registerHotKeys()
-        windows.configure(clients: settings.clients)
-        applyLoginItem()
-        syncSessions()
+        if previous.credentialAuthentication != settings.credentialAuthentication { scheduleCredentialIdleTimer() }
+        if previous.hotKeys != settings.hotKeys { registerHotKeys() }
+        let clientsChanged = previous.clients != settings.clients
+        if clientsChanged { windows.configure(clients: settings.clients) }
+        if previous.launchAtLogin != settings.launchAtLogin { applyLoginItem() }
+        if clientsChanged || previous.inactiveChatDays != settings.inactiveChatDays { syncSessions() }
     }
 
     private func applyLoginItem() {

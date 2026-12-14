@@ -13,16 +13,11 @@ enum ChromeMetrics {
 struct ChatView: View {
     let model: AppModel
     let row: ChatRow
-    let onDelete: (ChatRow) -> Void
     @State private var showsSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatHeader(
-                model: model, row: row,
-                onSettings: { showsSettings = true },
-                onDelete: { onDelete(row) }
-            )
+            ChatHeader(model: model, row: row, onSettings: { showsSettings = true })
             Divider()
             StatusBanners(model: model)
             HistoryView(model: model, row: row)
@@ -41,7 +36,6 @@ struct ChatHeader: View {
     let model: AppModel
     let row: ChatRow
     let onSettings: () -> Void
-    let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -69,30 +63,28 @@ struct ChatHeader: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Menu {
-                Button("Настройки чата…", systemImage: "slider.horizontal.3", action: onSettings)
-                Button("Показать окно сессии", systemImage: "macwindow") {
+            HStack(spacing: 4) {
+                ActionIcon(symbol: "macwindow", help: "Показать окно сессии", size: 15) {
                     model.showSessionWindow(chatID: row.id)
                 }
+                .accessibilityLabel("Показать окно сессии")
                 .disabled(!model.canShowSessionWindow(chatID: row.id))
-                Divider()
-                Button(
-                    row.chat.pinned ? "Открепить" : "Закрепить",
-                    systemImage: row.chat.pinned ? "pin.slash" : "pin"
-                ) {
-                    model.setPinned(!row.chat.pinned, chatID: row.id)
+
+                if let access = model.credentials {
+                    let session = CredentialSession(row.chat)
+                    CredentialMenu(
+                        model: model, chatID: row.id, session: session,
+                        isUnlocked: access.isUnlocked, isAuthenticating: access.isAuthenticating
+                    )
+                    .frame(width: 27, height: 27)
+                    .id(session)
                 }
-                Divider()
-                Button("Удалить чат…", systemImage: "trash", role: .destructive, action: onDelete)
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16))
+
+                ActionIcon(
+                    symbol: "slider.horizontal.3", help: "Настройки RDP-сессии", size: 15, action: onSettings
+                )
+                .accessibilityLabel("Настройки RDP-сессии")
             }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Настройки и действия чата")
         }
         .padding(.horizontal, 16)
         .frame(height: ChromeMetrics.headerHeight)
@@ -100,7 +92,7 @@ struct ChatHeader: View {
 
     private var status: (text: String, color: Color) {
         if !row.isActive { return ("окно закрыто", .gray) }
-        if row.needsVisit { return ("зайдите в окно один раз", .orange) }
+        if row.needsVisit { return ("окно найдено по заголовку", .orange) }
         return ("окно открыто", .green)
     }
 }
@@ -113,6 +105,7 @@ struct HistoryView: View {
 
     var body: some View {
         let messages = row.chat.messages
+        let calendar = Calendar.current
         if messages.isEmpty {
             ContentUnavailableView(
                 "Пока ничего не отправлено",
@@ -122,33 +115,152 @@ struct HistoryView: View {
             .frame(maxHeight: .infinity)
         } else {
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .trailing, spacing: 12) {
-                        ForEach(messages) { message in
-                            MessageBubble(
-                                message: message,
-                                canResend: model.canSend(chatID: row.id),
-                                onResend: { model.resend(messageID: message.id, chatID: row.id) },
-                                onInsert: { model.insertIntoField(messageID: message.id, chatID: row.id) },
-                                onCopy: { model.copy(messageID: message.id, chatID: row.id) },
-                                onDelete: { model.deleteMessage(messageID: message.id, chatID: row.id) }
-                            )
-                            .id(message.id)
+                VStack(spacing: 0) {
+                    let pinned = messages.reversed().filter(\.isPinned)
+                    if !pinned.isEmpty {
+                        PinnedMessagesBar(messages: pinned) { messageID in
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(messageID, anchor: .center)
+                            }
                         }
+                        Divider()
                     }
-                    .padding(16)
+                    ScrollView {
+                        LazyVStack(spacing: 12) {
+                            ForEach(messages.enumerated(), id: \.element.id) { index, message in
+                                VStack(spacing: 12) {
+                                    if index == 0 || !calendar.isDate(message.date, inSameDayAs: messages[index - 1].date) {
+                                        Text(Texts.messageDate(message.date, calendar: calendar))
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 4)
+                                            .background(.quaternary, in: Capsule())
+                                            .frame(maxWidth: .infinity)
+                                            .accessibilityAddTraits(.isHeader)
+                                    }
+                                    messageBubble(message)
+                                }
+                                .id(message.id)
+                            }
+                        }
+                        .padding(16)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .clipped()
+                    .onAppear { scrollToLast(proxy) }
+                    .onChange(of: messages.last?.id) { scrollToLast(proxy) }
                 }
-                .defaultScrollAnchor(.bottom)
-                .clipped()
-                .onAppear { scrollToLast(proxy) }
-                .onChange(of: messages.last?.id) { scrollToLast(proxy) }
             }
         }
+    }
+
+    private func messageBubble(_ message: Message) -> some View {
+        MessageBubble(
+            message: message,
+            canResend: model.canSend(chatID: row.id),
+            onResend: { model.resend(messageID: message.id, chatID: row.id) },
+            onInsert: { model.insertIntoField(messageID: message.id, chatID: row.id) },
+            onCopy: { model.copy(messageID: message.id, chatID: row.id) },
+            onTogglePin: { model.setMessagePinned(!message.isPinned, messageID: message.id, chatID: row.id) },
+            onDelete: { model.deleteMessage(messageID: message.id, chatID: row.id) }
+        )
     }
 
     private func scrollToLast(_ proxy: ScrollViewProxy) {
         guard let last = row.chat.messages.last?.id else { return }
         proxy.scrollTo(last, anchor: .bottom)
+    }
+}
+
+private struct PinnedMessagesBar: View {
+    let messages: [Message]
+    let onJump: (UUID) -> Void
+    @State private var displayedID: UUID?
+    @State private var showsList = false
+
+    var body: some View {
+        let index = messages.firstIndex { $0.id == displayedID } ?? 0
+        HStack(spacing: 12) {
+            Button {
+                jump(to: index)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "pin.fill")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Закреплённое сообщение")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(preview(messages[index]))
+                            .font(.callout)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Перейти к закреплённому сообщению")
+
+            if messages.count > 1 {
+                ActionIcon(symbol: "list.bullet", help: "Все закреплённые сообщения", size: 15) {
+                    showsList.toggle()
+                }
+                .accessibilityLabel("Все закреплённые сообщения")
+                .popover(isPresented: $showsList, arrowEdge: .bottom) {
+                    pinnedList
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.06))
+    }
+
+    private var pinnedList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Закреплённые сообщения")
+                .font(.headline)
+                .padding(12)
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(messages.enumerated(), id: \.element.id) { index, message in
+                        Button {
+                            showsList = false
+                            jump(to: index)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(preview(message)).lineLimit(1)
+                                Text("\(Texts.messageDate(message.date)), \(Texts.messageTime(message.date))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .frame(height: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .frame(height: CGFloat(min(messages.count, 6)) * 44)
+        }
+        .frame(width: 300)
+    }
+
+    private func jump(to index: Int) {
+        onJump(messages[index].id)
+        displayedID = messages[(index + 1) % messages.count].id
+    }
+
+    private func preview(_ message: Message) -> String {
+        guard let text = message.text else { return Texts.secret(length: message.length) }
+        let preview = text.prefix(160).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return preview.isEmpty ? Texts.characters(message.length) : preview
     }
 }
 
@@ -158,44 +270,56 @@ struct MessageBubble: View {
     let onResend: () -> Void
     let onInsert: () -> Void
     let onCopy: () -> Void
+    let onTogglePin: () -> Void
     let onDelete: () -> Void
     @State private var expanded = false
     @State private var copied = false
 
     /// Длинное сообщение свёрнуто до нескольких строк.
     private static let collapsedLines = 10
+    private var pinTitle: String { message.isPinned ? "Открепить сообщение" : "Закрепить сообщение" }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
+            HStack(spacing: 0) {
                 Spacer(minLength: 60)
-                actions
                 bubble
             }
-            footer
+            HStack(spacing: 8) {
+                deliveryStatus
+                actions
+                    .padding(.trailing, -6)
+            }
         }
         .contextMenu {
-            if !message.isSecret {
+            if message.canReuseText {
                 Button("Отправить ещё раз", action: onResend)
                     .disabled(!canResend)
                 Button("Скопировать", action: copy)
                 Button("Вставить в поле", action: onInsert)
                 Divider()
             }
+            Button(
+                pinTitle,
+                systemImage: message.isPinned ? "pin.slash" : "pin",
+                action: onTogglePin
+            )
             Button("Удалить", role: .destructive, action: onDelete)
         }
     }
 
-    /// Кнопки слева от сообщения. У сообщения без сохранения текста нет —
-    /// только удалить.
+    /// Кнопки под сообщением, у правого края плашки.
     private var actions: some View {
         HStack(spacing: 0) {
-            if !message.isSecret {
+            if message.canReuseText {
                 ActionIcon(symbol: "arrow.clockwise", help: "Отправить ещё раз", action: onResend)
                     .disabled(!canResend)
                 ActionIcon(symbol: copied ? "checkmark" : "doc.on.doc", help: "Скопировать", action: copy)
                 ActionIcon(symbol: "text.insert", help: "Вставить в поле ввода", action: onInsert)
             }
+            ActionIcon(symbol: message.isPinned ? "pin.fill" : "pin", help: pinTitle, action: onTogglePin)
+                .foregroundStyle(message.isPinned ? Color.accentColor : Color.secondary)
+                .accessibilityLabel(Text(pinTitle))
             ActionIcon(symbol: "trash", help: "Удалить из истории", action: onDelete)
         }
     }
@@ -209,8 +333,42 @@ struct MessageBubble: View {
         }
     }
 
-    @ViewBuilder
     private var bubble: some View {
+        Grid(alignment: .leading, verticalSpacing: 4) {
+            GridRow { messageContent }
+            GridRow {
+                HStack(spacing: 5) {
+                    if message.source == .clipboard {
+                        Image(systemName: "doc.on.clipboard")
+                            .help("Из буфера обмена по сочетанию")
+                    }
+                    if message.source != .credential {
+                        let count = Texts.number(message.sendCount)
+                        Text("×\(count)")
+                            .monospacedDigit()
+                            .help("Успешных отправок: \(count)")
+                            .accessibilityLabel(Text("Успешных отправок: \(count)"))
+                    }
+                    Text(Texts.messageTime(message.date))
+                        .monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .gridCellAnchor(.trailing)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
+        .background(
+            Color.accentColor.opacity(0.16),
+            in: UnevenRoundedRectangle(
+                topLeadingRadius: 12, bottomLeadingRadius: 12, bottomTrailingRadius: 0, topTrailingRadius: 12
+            )
+        )
+    }
+
+    private var messageContent: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let text = message.text {
                 Text(text)
@@ -227,17 +385,14 @@ struct MessageBubble: View {
                     .help("Отправлено без сохранения")
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func isLong(_ text: String) -> Bool {
         text.count > 800 || text.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } >= Self.collapsedLines
     }
 
-    private var footer: some View {
-        HStack(spacing: 6) {
+    private var deliveryStatus: some View {
+        Group {
             switch message.result {
             case .finished:
                 EmptyView()
@@ -252,14 +407,8 @@ struct MessageBubble: View {
                 Label("Ошибка: \(reason)", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red)
             }
-            if message.source == .clipboard {
-                Image(systemName: "doc.on.clipboard")
-                    .help("Из буфера обмена по сочетанию")
-            }
-            Text(Texts.messageTime(message.date))
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
     }
 }
 
@@ -333,7 +482,7 @@ struct InputBar: View {
                 .foregroundStyle(hidden ? Color.accentColor : Color.secondary)
                 .frame(height: 30)
 
-                SendButton(disabled: model.isSendDisabled(chatID: chatID)) {
+                SendButton {
                     model.send(chatID: chatID, secret: false)
                 }
 
@@ -370,7 +519,6 @@ struct InputBar: View {
 
 /// Круглая синяя кнопка отправки.
 struct SendButton: View {
-    let disabled: Bool
     let action: () -> Void
 
     var body: some View {
@@ -380,11 +528,10 @@ struct SendButton: View {
                 .offset(x: -1, y: 1)
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
-                .background(Circle().fill(disabled ? Color.gray.opacity(0.35) : Color.blue))
+                .background(Circle().fill(Color.blue))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
-        .help(disabled ? "Сначала зайдите в окно сессии" : "Набрать (Enter)")
+        .help("Набрать (Enter)")
     }
 }

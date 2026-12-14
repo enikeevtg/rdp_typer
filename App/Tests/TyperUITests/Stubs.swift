@@ -4,67 +4,6 @@ import Foundation
 import TyperKit
 
 @MainActor
-final class StubChats: ChatStoring {
-    var chats: [Chat] = []
-    private var sessionsByChat: [UUID: SessionWindow] = [:]
-    private(set) var syncCount = 0
-
-    var rows: [ChatRow] {
-        chats.map { ChatRow(chat: $0, session: sessionsByChat[$0.id]) }
-    }
-
-    func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date) {
-        syncCount += 1
-        sessionsByChat = [:]
-        for session in sessions {
-            if let index = chats.firstIndex(where: {
-                $0.clientBundleID == session.clientBundleID && $0.title == session.title
-            }) {
-                sessionsByChat[chats[index].id] = session
-            } else {
-                let chat = Chat(
-                    clientBundleID: session.clientBundleID, title: session.title,
-                    settings: settings.defaultChatSettings, lastSeenAt: now
-                )
-                chats.append(chat)
-                sessionsByChat[chat.id] = session
-            }
-        }
-        chats.removeAll { sessionsByChat[$0.id] == nil && $0.messages.isEmpty }
-    }
-
-    func row(for session: SessionWindow) -> ChatRow? {
-        rows.first { $0.session == session }
-    }
-
-    func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) {
-        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].messages.append(message)
-        chats[index].messages = Array(chats[index].messages.suffix(limit))
-        chats[index].lastSentAt = now
-    }
-
-    func deleteMessage(_ messageID: UUID, in chatID: UUID) {
-        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].messages.removeAll { $0.id == messageID }
-    }
-
-    func deleteChat(_ chatID: UUID) {
-        chats.removeAll { $0.id == chatID }
-    }
-
-    func setPinned(_ pinned: Bool, chatID: UUID) {
-        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].pinned = pinned
-    }
-
-    func updateSettings(_ settings: ChatSettings, chatID: UUID) {
-        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].settings = settings
-    }
-}
-
-@MainActor
 final class StubSettings: SettingsStoring {
     var settings: GlobalSettings
     init(_ settings: GlobalSettings = GlobalSettings()) { self.settings = settings }
