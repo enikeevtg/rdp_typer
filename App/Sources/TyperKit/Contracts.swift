@@ -86,6 +86,24 @@ public protocol WindowService: AnyObject {
     /// Делает окно главным, поднимает и активирует клиент — macOS
     /// переключает рабочий стол. `completion(true)` — окно в фокусе.
     func raise(_ window: WindowRef, completion: @escaping (Bool) -> Void)
+    /// Находит ещё не запомненное окно и проверяет фокус после перехода.
+    func raiseWindow(titled title: String, clientBundleID: String,
+                     completion: @escaping (Result<WindowRef, WindowLookupError>) -> Void)
+}
+
+extension WindowService {
+    /// Возвращает ссылку на окно, фокус которого подтверждён.
+    public func raise(_ session: SessionWindow, completion: @escaping (Result<WindowRef, WindowLookupError>) -> Void) {
+        if let window = session.window {
+            raise(window) { completion($0 ? .success(window) : .failure(.focusFailed)) }
+        } else {
+            raiseWindow(titled: session.title, clientBundleID: session.clientBundleID, completion: completion)
+        }
+    }
+}
+
+public enum WindowLookupError: Error {
+    case unavailable, ambiguous, focusFailed
 }
 
 public struct TypingRequest: Sendable {

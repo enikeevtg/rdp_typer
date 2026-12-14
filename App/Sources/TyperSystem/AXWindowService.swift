@@ -3,7 +3,7 @@
 // `AXWindows` отдаёт окна только текущего рабочего стола (прогон 7б), а
 // сессии обычно на весь экран или на другом столе. Поэтому:
 // - список сессий — заголовки из меню «Окно» клиента: там окна всех столов
-//   (прогон 8). Меню только читается — нажатие пункта подвешивает клиент;
+//   (прогон 8). При переходе пункт выбирается только в раскрытом меню;
 // - окна запоминаются, пока клиент впереди: полученная однажды ссылка
 //   остаётся рабочей и поднимает окно с любого стола (прогон 9).
 
@@ -13,26 +13,30 @@ import TyperKit
 
 /// Меню «Окно» клиента: чтение и выбор раздела со списком окон.
 enum WindowMenuReader {
-    struct Item: Equatable {
+    struct Item {
         var title: String
         var enabled: Bool
+        let element: AXUIElement
     }
 
     static let menuTitles = ["Window", "Окно"]
 
-    /// Пункты меню «Окно» по порядку; разделитель — пункт с пустым
-    /// заголовком. nil — меню не прочиталось.
-    static func items(pid: pid_t) -> [Item]? {
+    static func windowMenu(pid: pid_t) -> (button: AXUIElement, menu: AXUIElement)? {
         guard let bar: AXUIElement = AX.attribute(AX.application(pid), kAXMenuBarAttribute),
               let top: [AXUIElement] = AX.attribute(bar, kAXChildrenAttribute),
               let windowItem = top.first(where: { menuTitles.contains(AX.attribute($0, kAXTitleAttribute) ?? "") }),
-              let menu = (AX.attribute(windowItem, kAXChildrenAttribute) as [AXUIElement]?)?.first,
-              let elements: [AXUIElement] = AX.attribute(menu, kAXChildrenAttribute)
+              let menu = (AX.attribute(windowItem, kAXChildrenAttribute) as [AXUIElement]?)?.first
         else { return nil }
+        return (windowItem, menu)
+    }
+
+    static func items(in menu: AXUIElement) -> [Item]? {
+        guard let elements: [AXUIElement] = AX.attribute(menu, kAXChildrenAttribute) else { return nil }
         return elements.map { element in
             Item(
                 title: AX.attribute(element, kAXTitleAttribute) ?? "",
-                enabled: AX.attribute(element, kAXEnabledAttribute) ?? false
+                enabled: AX.attribute(element, kAXEnabledAttribute) ?? false,
+                element: element
             )
         }
     }
@@ -40,13 +44,15 @@ enum WindowMenuReader {
     /// Заголовки окон сессий: раздел окон (тот, где есть служебный заголовок
     /// клиента; таких может быть несколько — у Windows App «Settings» бывает
     /// отдельным разделом в конце; иначе последний раздел с доступными
-    /// пунктами), без служебных и без повторов.
+    /// пунктами), без служебных. Повторы важны при выборе пункта по заголовку.
     ///
     /// Пример Windows App: Fill, Center, —, Move & Resize, Full Screen Tile, —,
     /// Remove Window from Set, Minimize, Close, —, Exit Full Screen, Fit to
     /// Window, —, Connection Center, arsan-win, tatenergo[, —, Settings].
-    static func sessionTitles(_ items: [Item], serviceTitles: [String]) -> [String] {
+    static func sessionItems(_ items: [Item], serviceTitles: [String], knownTitles: [String]? = nil) -> [Item] {
         let service = Set(serviceTitles.map(normalized))
+        let titleCounts = Dictionary(grouping: items, by: { normalized($0.title) })
+        let anchors = service.union((knownTitles ?? []).map(normalized).filter { titleCounts[$0]?.count == 1 })
         var sections: [[Item]] = [[]]
         for item in items {
             if normalized(item.title).isEmpty {
@@ -55,18 +61,41 @@ enum WindowMenuReader {
                 sections[sections.count - 1].append(item)
             }
         }
-        var chosen = sections.filter { $0.contains { service.contains(normalized($0.title)) } }
-        if chosen.isEmpty, let last = sections.last(where: { $0.contains(where: \.enabled) }) {
+        var chosen = sections.filter { $0.contains { anchors.contains(normalized($0.title)) } }
+        // Без подтверждённого раздела можно показать заголовки в списке,
+        // но нельзя нажимать пункт: последний раздел может содержать команды.
+        if knownTitles == nil, chosen.isEmpty, let last = sections.last(where: { $0.contains(where: \.enabled) }) {
             chosen = [last]
         }
+        return chosen.joined().filter { !service.contains(normalized($0.title)) }
+    }
+
+    static func uniqueItem(titled title: String, in menu: AXUIElement, client: RDPClient, knownTitles: [String]) throws -> Item {
+        guard let items = items(in: menu) else { throw WindowLookupError.unavailable }
+        return try uniqueItem(titled: title, in: items, client: client, knownTitles: knownTitles)
+    }
+
+    static func uniqueItem(titled title: String, in items: [Item], client: RDPClient, knownTitles: [String] = []) throws -> Item {
+        let matches = sessionItems(items, serviceTitles: client.serviceWindowTitles, knownTitles: knownTitles)
+            .filter { $0.title == title }
+        guard matches.count <= 1 else { throw WindowLookupError.ambiguous }
+        guard let item = matches.first else { throw WindowLookupError.unavailable }
+        return item
+    }
+
+    /// Меню задаёт число окон с таким заголовком. Если запомненных окон
+    /// больше, берём последние найденные: старые ссылки могут пережить
+    /// переподключение до следующей проверки Accessibility.
+    static func sessions(titled titles: [String], clientBundleID: String, known: [SessionWindow]) -> [SessionWindow] {
+        let counts = titles.reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        let windows = Dictionary(grouping: known, by: \.title)
         var seen = Set<String>()
-        var titles: [String] = []
-        for item in chosen.joined() {
-            let title = item.title
-            guard !service.contains(normalized(title)), seen.insert(title).inserted else { continue }
-            titles.append(title)
+        return titles.filter { seen.insert($0).inserted }.flatMap { title in
+            guard let matching = windows[title] else {
+                return [SessionWindow(clientBundleID: clientBundleID, title: title, window: nil)]
+            }
+            return Array(matching.suffix(counts[title, default: 1]))
         }
-        return titles
     }
 
     static func normalized(_ title: String) -> String {
@@ -94,6 +123,8 @@ public final class AXWindowService: WindowService {
     /// не прочиталось.
     private var menus: [pid_t: [String]] = [:]
     private var nextToken = 1
+    private var activeSpaceRevision: UInt64 = 0
+    private var workspaceObservers: [NSObjectProtocol] = []
     private var timers: [Timer] = []
 
     public init() {
@@ -103,8 +134,9 @@ public final class AXWindowService: WindowService {
             NSWorkspace.didActivateApplicationNotification,
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
+            NSWorkspace.activeSpaceDidChangeNotification,
         ]
-        for name in names {
+        workspaceObservers = names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
                 let name = note.name
@@ -120,6 +152,12 @@ public final class AXWindowService: WindowService {
         })
     }
 
+    isolated deinit {
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceObservers.forEach { center.removeObserver($0) }
+        timers.forEach { $0.invalidate() }
+    }
+
     public func configure(clients: [RDPClient]) {
         self.clients = clients
         let ids = Set(clients.map(\.bundleID))
@@ -133,7 +171,7 @@ public final class AXWindowService: WindowService {
               let client = client(of: app),
               let focused: AXUIElement = AX.attribute(AX.application(app.processIdentifier), kAXFocusedWindowAttribute)
         else { return nil }
-        let index = remember(focused, pid: app.processIdentifier, bundleID: client.bundleID).index
+        let index = remember(focused, pid: app.processIdentifier, client: client).index
         let window = known[index]
         recompute()
         guard isSessionTitle(window.title, of: client) else { return nil }
@@ -141,6 +179,177 @@ public final class AXWindowService: WindowService {
             clientBundleID: client.bundleID, title: window.title,
             window: TyperKit.WindowRef(pid: window.pid, token: window.token)
         )
+    }
+
+    public func raiseWindow(titled title: String, clientBundleID: String,
+                            completion: @escaping (Result<TyperKit.WindowRef, WindowLookupError>) -> Void) {
+        guard let client = clients.first(where: { $0.bundleID == clientBundleID }),
+              isSessionTitle(title, of: client) else { return completion(.failure(.unavailable)) }
+        let apps = NSRunningApplication.runningApplications(withBundleIdentifier: clientBundleID)
+        guard apps.count <= 1 else { return completion(.failure(.ambiguous)) }
+        guard let app = apps.first else { return completion(.failure(.unavailable)) }
+        let pid = app.processIdentifier
+        Task { @MainActor in
+            do {
+                guard let menu = WindowMenuReader.windowMenu(pid: pid) else { throw WindowLookupError.unavailable }
+
+                // Даже у фонового клиента могут быть доступны окна текущего стола.
+                let application = AX.application(pid)
+                var visible: [AXUIElement] = AX.attribute(application, kAXWindowsAttribute) ?? []
+                if let focused: AXUIElement = AX.attribute(application, kAXFocusedWindowAttribute),
+                   !visible.contains(where: { CFEqual($0, focused) }) {
+                    visible.append(focused)
+                }
+                let matches = visible.filter { AX.attribute($0, kAXTitleAttribute) == title }
+                guard matches.count <= 1 else { throw WindowLookupError.ambiguous }
+                let titles: [String] = visible.compactMap { AX.attribute($0, kAXTitleAttribute) }
+                _ = try WindowMenuReader.uniqueItem(titled: title, in: menu.menu, client: client, knownTitles: titles)
+                if let element = matches.first {
+                    let index = remember(element, pid: pid, client: client).index
+                    let ref = TyperKit.WindowRef(pid: pid, token: known[index].token)
+                    recompute()
+                    raise(ref) { focused in
+                        let stillMatches = focused && AX.attribute(element, kAXTitleAttribute) == title
+                        completion(stillMatches ? .success(ref) : .failure(.focusFailed))
+                    }
+                    return
+                }
+
+                let ref = try await selectWindowFromMenu(titled: title, client: client, app: app)
+                completion(.success(ref))
+            } catch {
+                completion(.failure(error as? WindowLookupError ?? .unavailable))
+            }
+        }
+    }
+
+    private func selectWindowFromMenu(titled title: String, client: RDPClient, app: NSRunningApplication) async throws -> TyperKit.WindowRef {
+        let pid = app.processIdentifier
+        let spaceBeforeActivation = activeSpaceRevision
+        let clientWasOnscreen = Self.hasOnscreenWindow(pid: pid)
+        NSApp.yieldActivation(to: app)
+        app.activate()
+        guard await waitUntil({ app.isActive }) else { throw WindowLookupError.focusFailed }
+        // Клиент может стать активным ещё до смены рабочего стола. В таком
+        // случае меню, открытое сразу после активации, может исчезнуть.
+        if !clientWasOnscreen {
+            _ = await waitUntil(timeout: .seconds(1)) {
+                activeSpaceRevision != spaceBeforeActivation || !app.isActive
+            }
+        }
+        // Переход на другой стол происходит не при каждой активации.
+        // По таймауту всё равно проверяем видимость пункта перед нажатием.
+        guard app.isActive, !Task.isCancelled else { throw WindowLookupError.focusFailed }
+        let application = AX.application(pid)
+        let previous: AXUIElement? = AX.attribute(application, kAXFocusedWindowAttribute)
+        let previousTitle: String? = previous.flatMap { AX.attribute($0, kAXTitleAttribute) }
+        var targetWindow = previous
+        if previousTitle != title {
+            targetWindow = nil
+            // Если меню исчезло до выбора пункта, раскрываем его ещё раз.
+            for _ in 0..<2 {
+                if let selected = try await pickWindow(titled: title, client: client, app: app) {
+                    targetWindow = selected
+                    break
+                }
+            }
+        }
+        guard let window = targetWindow else { throw WindowLookupError.unavailable }
+        guard await settleFocus(on: window, in: app, previous: previous),
+              AX.attribute(window, kAXTitleAttribute) == title else { throw WindowLookupError.focusFailed }
+        let index = remember(window, pid: pid, client: client).index
+        let ref = TyperKit.WindowRef(pid: pid, token: known[index].token)
+        recompute()
+        return ref
+    }
+
+    /// nil — меню не показало доступный пункт. После нажатия пункта повторять
+    /// выбор нельзя: ждём закрытия меню и запоминаем конкретное окно.
+    private func pickWindow(titled title: String, client: RDPClient, app: NSRunningApplication) async throws -> AXUIElement? {
+        guard app.isActive else { throw WindowLookupError.focusFailed }
+        let pid = app.processIdentifier
+        let application = AX.application(pid)
+        guard let menu = WindowMenuReader.windowMenu(pid: pid) else { throw WindowLookupError.unavailable }
+        let windows: [AXUIElement] = AX.attribute(application, kAXWindowsAttribute) ?? []
+        let titles: [String] = windows.compactMap { AX.attribute($0, kAXTitleAttribute) }
+        _ = try WindowMenuReader.uniqueItem(titled: title, in: menu.menu, client: client, knownTitles: titles)
+        // AXPress верхнего пункта может ждать окончания отслеживания меню
+        // до таймаута. Проверяем само открытое меню после возврата из AX.
+        let opened = await Task.detached {
+            AXUIElementPerformAction(menu.button, kAXPressAction as CFString)
+        }.value
+        guard opened == .success || opened == .cannotComplete else { throw WindowLookupError.unavailable }
+        var openMenu = menu.menu
+        var didDismiss = false
+        defer {
+            if !didDismiss { AXUIElementPerformAction(openMenu, kAXCancelAction as CFString) }
+        }
+        var target: AXUIElement?
+        let ready = try await waitUntil {
+            guard app.isActive else { throw WindowLookupError.focusFailed }
+            guard let current = WindowMenuReader.windowMenu(pid: pid) else { return false }
+            openMenu = current.menu
+            let item: WindowMenuReader.Item
+            do {
+                item = try WindowMenuReader.uniqueItem(titled: title, in: openMenu, client: client, knownTitles: titles)
+            } catch WindowLookupError.unavailable {
+                return false
+            }
+            if item.enabled && Self.isVisibleMenuItem(item.element) { target = item.element }
+            return target != nil
+        }
+        guard ready, let target else { return nil }
+        let picked = AXUIElementPerformAction(target, kAXPressAction as CFString)
+        guard picked == .success || picked == .cannotComplete else { throw WindowLookupError.focusFailed }
+        var targetWindow: AXUIElement?
+        guard try await waitUntil({
+            guard app.isActive else { throw WindowLookupError.focusFailed }
+            if targetWindow == nil, let focused: AXUIElement = AX.attribute(application, kAXFocusedWindowAttribute),
+               AX.attribute(focused, kAXTitleAttribute) == title {
+                targetWindow = focused
+            }
+            didDismiss = !Self.isVisibleMenuItem(target) && AX.attribute(menu.button, kAXSelectedAttribute) != true
+            return didDismiss && targetWindow != nil
+        }) else { throw WindowLookupError.focusFailed }
+        return targetWindow
+    }
+
+    /// Закрытое меню тоже отдаёт AXChildren. Только hit-test на экране
+    /// подтверждает, что пункт сейчас действительно раскрыт и доступен.
+    private static func isVisibleMenuItem(_ item: AXUIElement) -> Bool {
+        guard let position: AXValue = AX.attribute(item, kAXPositionAttribute),
+              let size: AXValue = AX.attribute(item, kAXSizeAttribute) else { return false }
+        var origin = CGPoint.zero
+        var extent = CGSize.zero
+        guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent),
+              extent.width > 0, extent.height > 0 else { return false }
+        var hit: AXUIElement?
+        let result = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),
+            Float(origin.x + extent.width / 2), Float(origin.y + extent.height / 2), &hit)
+        return result == .success && hit.map { CFEqual($0, item) } == true
+    }
+
+    private static func hasOnscreenWindow(pid: pid_t) -> Bool {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains {
+            $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+        }
+    }
+
+    private func waitUntil(timeout: Duration = .seconds(2), _ condition: () throws -> Bool) async rethrows -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        repeat {
+            guard !Task.isCancelled else { return false }
+            if try condition() { return true }
+            if clock.now >= deadline { return false }
+            do {
+                try await clock.sleep(until: min(clock.now + .milliseconds(50), deadline))
+            } catch {
+                return false
+            }
+        } while true
     }
 
     public func raise(_ window: TyperKit.WindowRef, completion: @escaping (Bool) -> Void) {
@@ -151,6 +360,7 @@ public final class AXWindowService: WindowService {
             return
         }
         let element = target.element
+        let previous: AXUIElement? = AX.attribute(AX.application(window.pid), kAXFocusedWindowAttribute)
         if AX.attribute(element, kAXMinimizedAttribute) == true {
             AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         }
@@ -168,36 +378,38 @@ public final class AXWindowService: WindowService {
         NSApp.yieldActivation(to: app)
         app.activate()
 
-        let deadline = Date().addingTimeInterval(1.5)
-        Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
-                let focused = self?.isFocused(window, app: app) ?? false
-                if focused || Date() >= deadline {
-                    timer.invalidate()
-                    // Фокус приходит раньше, чем заканчивается анимация смены
-                    // рабочего стола; прототип ждал 400 мс и символов не терял.
-                    guard focused else { return completion(false) }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(250)) {
-                        completion(true)
-                    }
-                }
-            }
+        Task { @MainActor in
+            guard await waitUntil({ isFocused(element, in: app) }) else { return completion(false) }
+            completion(await settleFocus(on: element, in: app, previous: previous))
         }
     }
 
-    /// Окно — сфокусированное у клиента, и клиент впереди: сфокусированное
-    /// окно — ключевое окно клиента и до его активации.
-    private func isFocused(_ window: TyperKit.WindowRef, app: NSRunningApplication) -> Bool {
-        guard app.isActive,
-              let target = known.first(where: { $0.token == window.token }),
-              let focused: AXUIElement = AX.attribute(AX.application(window.pid), kAXFocusedWindowAttribute)
+    /// Во время смены рабочего стола Windows App иногда возвращает фокус
+    /// предыдущему окну. В этом случае один раз поднимаем уже найденное окно.
+    private func settleFocus(on window: AXUIElement, in app: NSRunningApplication, previous: AXUIElement?) async -> Bool {
+        try? await Task.sleep(for: .milliseconds(400))
+        if isFocused(window, in: app) { return true }
+        guard let previous, isFocused(previous, in: app) else { return false }
+        AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        guard await waitUntil({ isFocused(window, in: app) }) else { return false }
+        try? await Task.sleep(for: .milliseconds(400))
+        return isFocused(window, in: app)
+    }
+
+    private func isFocused(_ window: AXUIElement, in app: NSRunningApplication) -> Bool {
+        guard app.isActive, let focused: AXUIElement = AX.attribute(AX.application(app.processIdentifier), kAXFocusedWindowAttribute)
         else { return false }
-        return CFEqual(focused, target.element)
+        return CFEqual(focused, window)
     }
 
     // MARK: Слежение
 
     private func workspaceEvent(_ name: Notification.Name, app: NSRunningApplication?) {
+        if name == NSWorkspace.activeSpaceDidChangeNotification {
+            activeSpaceRevision &+= 1
+            return
+        }
         guard let app, client(of: app) != nil else { return }
         switch name {
         case NSWorkspace.didTerminateApplicationNotification:
@@ -223,7 +435,7 @@ public final class AXWindowService: WindowService {
             windows.append(focused)
         }
         for window in windows {
-            remember(window, pid: pid, bundleID: client.bundleID)
+            remember(window, pid: pid, client: client)
         }
         recompute()
     }
@@ -231,13 +443,23 @@ public final class AXWindowService: WindowService {
     /// Находит окно среди запомненных (сравнение ссылок — `CFEqual`) или
     /// запоминает; обновляет заголовок.
     @discardableResult
-    private func remember(_ element: AXUIElement, pid: pid_t, bundleID: String) -> (index: Int, isNew: Bool) {
+    private func remember(_ element: AXUIElement, pid: pid_t, client: RDPClient) -> (index: Int, isNew: Bool) {
         let title: String = AX.attribute(element, kAXTitleAttribute) ?? ""
         if let i = known.firstIndex(where: { CFEqual($0.element, element) }) {
             known[i].title = title
             return (i, false)
         }
-        known.append(Known(token: nextToken, pid: pid, bundleID: bundleID, title: title, element: element))
+        if isSessionTitle(title, of: client), known.contains(where: { $0.pid == pid && $0.title == title }) {
+            // Одноимённое окно могло закрыться между опросами. Перед
+            // публикацией проверяем старые ссылки и читаем текущее меню.
+            known.removeAll { window in
+                guard window.pid == pid, window.title == title else { return false }
+                let (_, error): (String?, AXError) = AX.read(window.element, kAXTitleAttribute)
+                return error == .invalidUIElement
+            }
+            menus[pid] = readSessionTitles(pid: pid, client: client)
+        }
+        known.append(Known(token: nextToken, pid: pid, bundleID: client.bundleID, title: title, element: element))
         nextToken += 1
         return (known.count - 1, true)
     }
@@ -252,11 +474,7 @@ public final class AXWindowService: WindowService {
             }
         }
         menus = [:]
-        for (pid, client) in running {
-            if let items = WindowMenuReader.items(pid: pid) {
-                menus[pid] = WindowMenuReader.sessionTitles(items, serviceTitles: client.serviceWindowTitles)
-            }
-        }
+        for (pid, client) in running { menus[pid] = readSessionTitles(pid: pid, client: client) }
         // Окно выбрасываем, только если ссылка больше не действует:
         // клиент, не ответивший вовремя, окна не закрыл. Его окна в этот раз
         // пропускаем, чтобы не ждать таймаута на каждом.
@@ -280,6 +498,12 @@ public final class AXWindowService: WindowService {
         recompute()
     }
 
+    private func readSessionTitles(pid: pid_t, client: RDPClient) -> [String]? {
+        guard let menu = WindowMenuReader.windowMenu(pid: pid), let items = WindowMenuReader.items(in: menu.menu)
+        else { return nil }
+        return WindowMenuReader.sessionItems(items, serviceTitles: client.serviceWindowTitles).map(\.title)
+    }
+
     /// Сессии по порядку клиентов в настройках: заголовки из меню, к каждому —
     /// запомненные окна с тем же заголовком. Меню не прочиталось — сессии
     /// из запомненных окон.
@@ -289,24 +513,16 @@ public final class AXWindowService: WindowService {
             let pids = NSRunningApplication.runningApplications(withBundleIdentifier: client.bundleID)
                 .map(\.processIdentifier)
             for pid in pids {
-                let windows = known.filter { $0.pid == pid && isSessionTitle($0.title, of: client) }
-                let session = { (window: Known) in
+                let windows = known.filter { $0.pid == pid && isSessionTitle($0.title, of: client) }.map { window in
                     SessionWindow(
                         clientBundleID: client.bundleID, title: window.title,
                         window: TyperKit.WindowRef(pid: window.pid, token: window.token)
                     )
                 }
                 if let titles = menus[pid] {
-                    for title in titles {
-                        let matching = windows.filter { $0.title == title }
-                        if matching.isEmpty {
-                            result.append(SessionWindow(clientBundleID: client.bundleID, title: title, window: nil))
-                        } else {
-                            result += matching.map(session)
-                        }
-                    }
+                    result += WindowMenuReader.sessions(titled: titles, clientBundleID: client.bundleID, known: windows)
                 } else {
-                    result += windows.map(session)
+                    result += windows
                 }
             }
         }

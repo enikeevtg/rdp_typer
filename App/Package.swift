@@ -16,6 +16,7 @@ let package = Package(
         // Точка входа: собирает службы и окна.
         .executableTarget(name: "RDPTyper", dependencies: ["TyperKit", "TyperSystem", "TyperUI"]),
         .testTarget(name: "TyperKitTests", dependencies: ["TyperKit"]),
+        .testTarget(name: "TyperSystemTests", dependencies: ["TyperSystem", "TyperKit"]),
         .testTarget(name: "TyperUITests", dependencies: ["TyperUI", "TyperKit"]),
     ],
     swiftLanguageModes: [.v5]

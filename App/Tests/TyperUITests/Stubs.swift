@@ -80,6 +80,8 @@ final class StubWindows: WindowService {
     var raiseSucceeds = true
     private(set) var configured: [[RDPClient]] = []
     private(set) var raised: [TyperKit.WindowRef] = []
+    private(set) var titleRequests: [SessionWindow] = []
+    var finishTitleLookup: ((Result<TyperKit.WindowRef, WindowLookupError>) -> Void)?
 
     func configure(clients: [RDPClient]) { configured.append(clients) }
     func frontmostSession() -> SessionWindow? { frontmost }
@@ -87,6 +89,12 @@ final class StubWindows: WindowService {
     func raise(_ window: TyperKit.WindowRef, completion: @escaping (Bool) -> Void) {
         raised.append(window)
         completion(raiseSucceeds)
+    }
+
+    func raiseWindow(titled title: String, clientBundleID: String,
+                     completion: @escaping (Result<TyperKit.WindowRef, WindowLookupError>) -> Void) {
+        titleRequests.append(SessionWindow(clientBundleID: clientBundleID, title: title, window: nil))
+        finishTitleLookup = completion
     }
 
     /// Меняет список сессий и извещает, как настоящая служба.
