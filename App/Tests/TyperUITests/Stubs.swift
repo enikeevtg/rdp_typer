@@ -6,8 +6,13 @@ import TyperKit
 @MainActor
 final class StubSettings: SettingsStoring {
     var settings: GlobalSettings
+    var storageIssue: String?
     init(_ settings: GlobalSettings = GlobalSettings()) { self.settings = settings }
-    func update(_ settings: GlobalSettings) { self.settings = settings }
+    func update(_ settings: GlobalSettings) -> Bool {
+        guard storageIssue == nil else { return false }
+        self.settings = settings
+        return true
+    }
 }
 
 @MainActor

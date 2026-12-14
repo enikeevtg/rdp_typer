@@ -69,6 +69,17 @@ struct AppModelTests {
         #expect(loginFails.model.loginItemError != nil)
     }
 
+    @Test func failedSettingsSaveDoesNotChangeRunningConfiguration() {
+        let h = Harness()
+        h.settings.storageIssue = "Не удалось сохранить настройки"
+        var settings = h.model.settings
+        settings.launchAtLogin = false
+        h.model.saveSettings(settings)
+        #expect(h.model.settings.launchAtLogin)
+        #expect(h.loginItem.isEnabled)
+        #expect(h.model.settingsStorageIssue == h.settings.storageIssue)
+    }
+
     @Test func sendFromChatRaisesTypesAndSaves() throws {
         let h = Harness()
         h.model.setDraft("привет", for: h.chatID)

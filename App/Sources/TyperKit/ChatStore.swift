@@ -8,13 +8,15 @@ public final class ChatStore: ChatStoring {
     /// Все чаты в порядке создания.
     public private(set) var chats: [Chat]
 
-    private let fileURL: URL?
+    private var file: JSONFile
+    public var storageIssue: String? { file.issue }
     /// Окно, к которому чат привязан в этом сеансе. В файл не пишется.
     private var bindings: [UUID: WindowRef] = [:]
     /// Сессия чата по последнему `sync`; нет записи — чат неактивен.
     private var sessions: [UUID: SessionWindow] = [:]
     /// Когда последний раз писали файл из-за одного лишь `lastSeenAt`.
     private var lastTouchSave: Date?
+    private var needsSyncSave = false
 
     /// Чтобы не писать файл при каждом опросе окон, изменение одного
     /// `lastSeenAt` сохраняется не чаще раза в эту паузу, секунд.
@@ -23,12 +25,9 @@ public final class ChatStore: ChatStoring {
     /// `fileURL` nil — только в памяти. Битый файл переименовывается в
     /// `<имя>.broken`, список начинается пустым.
     public init(fileURL: URL?) {
-        self.fileURL = fileURL
-        if let fileURL, let loaded = JSONFile.load([Chat].self, from: fileURL) {
-            chats = loaded
-        } else {
-            chats = []
-        }
+        var file = JSONFile(url: fileURL)
+        chats = file.load([Chat].self) ?? []
+        self.file = file
     }
 
     // MARK: Список
@@ -173,7 +172,7 @@ public final class ChatStore: ChatStoring {
     }
 
     private func persistAfterSync(before: [Chat], now: Date) {
-        guard fileURL != nil, before != chats else { return }
+        guard file.url != nil, needsSyncSave || before != chats else { return }
         func stripped(_ list: [Chat]) -> [Chat] {
             list.map {
                 var chat = $0
@@ -181,37 +180,38 @@ public final class ChatStore: ChatStoring {
                 return chat
             }
         }
-        if stripped(before) != stripped(chats) {
-            save()
-            lastTouchSave = now
-        } else if lastTouchSave.map({ now.timeIntervalSince($0) >= Self.touchSaveInterval }) ?? true {
-            save()
-            lastTouchSave = now
-        }
+        let touchDue = lastTouchSave.map { now.timeIntervalSince($0) >= Self.touchSaveInterval } ?? true
+        guard needsSyncSave || touchDue || stripped(before) != stripped(chats) else { return }
+        // Список окон живёт независимо от диска. Повторяем запись при следующей синхронизации.
+        needsSyncSave = !file.save(chats)
+        if !needsSyncSave { lastTouchSave = now }
     }
 
     // MARK: Изменения
 
-    public func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) {
-        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].messages.append(message)
-        trimHistory(&chats[index].messages, limit: limit)
-        chats[index].lastSentAt = message.date
-        chats[index].lastSeenAt = now
-        save()
+    @discardableResult
+    public func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) -> Bool {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
+        var next = chats
+        next[index].messages.append(message)
+        trimHistory(&next[index].messages, limit: limit)
+        next[index].lastSentAt = message.date
+        next[index].lastSeenAt = now
+        return commit(next)
     }
 
     public func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date) {
         guard let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
             let messageIndex = chats[chatIndex].messages.firstIndex(where: { $0.id == messageID })
         else { return }
-        chats[chatIndex].messages[messageIndex].result = result
+        var next = chats
+        next[chatIndex].messages[messageIndex].result = result
         if result == .finished {
-            chats[chatIndex].messages[messageIndex].sendCount += 1
+            next[chatIndex].messages[messageIndex].sendCount += 1
         }
-        chats[chatIndex].lastSentAt = now
-        chats[chatIndex].lastSeenAt = now
-        save()
+        next[chatIndex].lastSentAt = now
+        next[chatIndex].lastSeenAt = now
+        commit(next)
     }
 
     public func setMessagePinnedAt(_ date: Date?, messageID: UUID, chatID: UUID, limit: Int) {
@@ -219,9 +219,10 @@ public final class ChatStore: ChatStoring {
             let messageIndex = chats[chatIndex].messages.firstIndex(where: { $0.id == messageID }),
             chats[chatIndex].messages[messageIndex].isPinned != (date != nil)
         else { return }
-        chats[chatIndex].messages[messageIndex].pinnedAt = date
-        if date == nil { trimHistory(&chats[chatIndex].messages, limit: limit) }
-        save()
+        var next = chats
+        next[chatIndex].messages[messageIndex].pinnedAt = date
+        if date == nil { trimHistory(&next[chatIndex].messages, limit: limit) }
+        commit(next)
     }
 
     private func trimHistory(_ messages: inout [Message], limit: Int) {
@@ -238,32 +239,41 @@ public final class ChatStore: ChatStoring {
         guard let index = chats.firstIndex(where: { $0.id == chatID }),
             chats[index].messages.contains(where: { $0.id == messageID })
         else { return }
-        chats[index].messages.removeAll { $0.id == messageID }
-        save()
+        var next = chats
+        next[index].messages.removeAll { $0.id == messageID }
+        commit(next)
     }
 
-    public func deleteChat(_ chatID: UUID) {
-        guard chats.contains(where: { $0.id == chatID }) else { return }
-        chats.removeAll { $0.id == chatID }
+    @discardableResult
+    public func deleteChat(_ chatID: UUID) -> Bool {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
+        var next = chats
+        next.remove(at: index)
+        guard commit(next) else { return false }
         bindings[chatID] = nil
         sessions[chatID] = nil
-        save()
+        return true
     }
 
     public func setPinned(_ pinned: Bool, chatID: UUID) {
         guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].pinned = pinned
-        save()
+        var next = chats
+        next[index].pinned = pinned
+        commit(next)
     }
 
     public func updateSettings(_ settings: ChatSettings, chatID: UUID) {
         guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return }
-        chats[index].settings = settings
-        save()
+        var next = chats
+        next[index].settings = settings
+        commit(next)
     }
 
-    private func save() {
-        guard let fileURL else { return }
-        JSONFile.save(chats, to: fileURL)
+    @discardableResult
+    private func commit(_ next: [Chat]) -> Bool {
+        guard file.save(next) else { return false }
+        chats = next
+        needsSyncSave = false
+        return true
     }
 }

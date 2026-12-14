@@ -107,6 +107,8 @@ public final class AppModel {
     }
     public private(set) var progress: TypingProgress?
     public private(set) var errorMessage: String?
+    public private(set) var chatStorageIssue: String?
+    public private(set) var settingsStorageIssue: String?
     public private(set) var pendingConfirmation: LongTextConfirmation?
     public private(set) var settings: GlobalSettings
     public private(set) var permissions: PermissionState
@@ -165,6 +167,8 @@ public final class AppModel {
         self.credentials = credentials
         self.now = now
         self.settings = settings.settings
+        self.settingsStorageIssue = settings.storageIssue
+        self.chatStorageIssue = chats.storageIssue
         self.permissions = permissions.state
         self.rows = chats.rows
     }
@@ -223,11 +227,16 @@ public final class AppModel {
             errorMessage = "Сессия или её учётные данные изменились. Откройте диалог удаления заново."
             return
         }
+        guard chats.deleteChat(chatID) else {
+            refreshRows()
+            return
+        }
         if count > 0 {
             do {
                 try credentials?.store.remove(session)
             } catch {
-                errorMessage = Texts.credentialError(error)
+                errorMessage = "История удалена. \(Texts.credentialError(error))"
+                syncSessions()
                 return
             }
         }
@@ -235,7 +244,6 @@ public final class AppModel {
             closeCredentialSettings()
             onCloseCredentialSettings?()
         }
-        chats.deleteChat(chatID)
         drafts[chatID] = nil
         secretLocks.remove(chatID)
         syncSessions()
@@ -256,6 +264,7 @@ public final class AppModel {
 
     private func refreshRows() {
         rows = chats.rows
+        chatStorageIssue = chats.storageIssue
         let ids = Set(rows.map(\.id))
         drafts = drafts.filter { ids.contains($0.key) }
         secretLocks = secretLocks.intersection(ids)
@@ -677,7 +686,10 @@ public final class AppModel {
                     source: source,
                     result: result
                 )
-                chats.append(message, to: history.chatID, limit: settings.historyLimit, now: date)
+                let saved = chats.append(message, to: history.chatID, limit: settings.historyLimit, now: date)
+                if !saved, let chatID = delivery.draftChatID, drafts[chatID] == nil, !secret {
+                    drafts[chatID] = delivery.text
+                }
             case .resend(let messageID):
                 chats.recordResend(result, messageID: messageID, chatID: history.chatID, now: date)
             }
@@ -771,7 +783,9 @@ public final class AppModel {
 
     public func saveSettings(_ newSettings: GlobalSettings) {
         let previous = settings
-        settingsStore.update(newSettings)
+        let saved = settingsStore.update(newSettings)
+        settingsStorageIssue = settingsStore.storageIssue
+        guard saved else { return }
         settings = settingsStore.settings
         if previous.credentialAuthentication != settings.credentialAuthentication { scheduleCredentialIdleTimer() }
         if previous.hotKeys != settings.hotKeys { registerHotKeys() }

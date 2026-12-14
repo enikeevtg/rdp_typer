@@ -295,26 +295,9 @@ struct StatusBanners: View {
                 permissionsBanner
                 Divider()
             }
-            if let error = model.errorMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
-                    Text(error)
-                        .textSelection(.enabled)
-                    Spacer()
-                    Button {
-                        model.dismissError()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Скрыть")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.red.opacity(0.12))
-                Divider()
-            }
+            if let issue = model.chatStorageIssue { errorBanner(issue) }
+            if let issue = model.settingsStorageIssue { errorBanner(issue) }
+            if let error = model.errorMessage { errorBanner(error, dismiss: model.dismissError) }
             if model.isTyping {
                 HStack(spacing: 10) {
                     if let progress = model.progress {
@@ -334,6 +317,27 @@ struct StatusBanners: View {
                 .padding(.vertical, 8)
                 Divider()
             }
+        }
+    }
+
+    private func errorBanner(_ message: String, dismiss: (() -> Void)? = nil) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                Text(message)
+                    .textSelection(.enabled)
+                Spacer()
+                if let dismiss {
+                    Button(action: dismiss) { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless)
+                        .help("Скрыть")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.red.opacity(0.12))
+            Divider()
         }
     }
 

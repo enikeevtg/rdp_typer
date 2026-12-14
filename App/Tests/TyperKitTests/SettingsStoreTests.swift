@@ -28,6 +28,36 @@ struct SettingsStoreTests {
         #expect(SettingsStore(fileURL: url).settings == changed)
     }
 
+    @Test func failedWriteKeepsPreviousSettingsAndCanBeRetried() throws {
+        let url = tempFile("settings.json")
+        let store = SettingsStore(fileURL: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        var changed = store.settings
+        changed.historyLimit += 1
+        #expect(!store.update(changed))
+        #expect(store.settings == GlobalSettings())
+        #expect(store.storageIssue?.contains("settings.json") == true)
+
+        try FileManager.default.removeItem(at: url)
+        #expect(store.update(changed))
+        #expect(store.storageIssue == nil)
+        #expect(SettingsStore(fileURL: url).settings == changed)
+    }
+
+    @Test func unreadableSettingsAreProtectedFromOverwrite() throws {
+        let url = tempFile("settings.json")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        let store = SettingsStore(fileURL: url)
+        #expect(store.storageIssue?.contains("Не удалось прочитать") == true)
+
+        try FileManager.default.removeItem(at: url)
+        var restored = GlobalSettings()
+        restored.historyLimit += 1
+        try JSONFile.write(restored, to: url)
+        #expect(!store.update(GlobalSettings()))
+        #expect(SettingsStore(fileURL: url).settings == restored)
+    }
+
     @Test func authenticationSettingsWithoutInactivityKeepExistingChoices() throws {
         let data = Data("""
             {"credentialAuthentication":{"afterOpening":false,"afterSystemUnlock":true,"mode":"never"}}
@@ -48,6 +78,22 @@ struct SettingsStoreTests {
         #expect(FileManager.default.fileExists(atPath: broken.path))
         store.update(GlobalSettings())
         #expect(SettingsStore(fileURL: url).settings == GlobalSettings())
+    }
+
+    @Test func recoveryPreservesEarlierBrokenBackup() throws {
+        let url = tempFile("settings.json")
+        let directory = url.deletingLastPathComponent()
+        let firstBackup = directory.appendingPathComponent("settings.json.broken")
+        try Data("first".utf8).write(to: firstBackup)
+        try Data("second".utf8).write(to: url)
+
+        let store = SettingsStore(fileURL: url)
+        let backups = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        #expect(try Data(contentsOf: firstBackup) == Data("first".utf8))
+        let secondBackup = try #require(backups.first { $0.lastPathComponent != firstBackup.lastPathComponent })
+        #expect(secondBackup.lastPathComponent.hasSuffix(".broken"))
+        #expect(try Data(contentsOf: secondBackup) == Data("second".utf8))
+        #expect(store.storageIssue?.contains(secondBackup.lastPathComponent) == true)
     }
 
     @Test func missingKeysTakeDefaults() throws {

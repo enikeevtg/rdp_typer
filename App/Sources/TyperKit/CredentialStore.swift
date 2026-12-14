@@ -112,9 +112,7 @@ public final class CredentialStore {
         let index = Index(buckets: next.values.sorted {
             ($0.session.clientBundleID, $0.session.title) < ($1.session.clientBundleID, $1.session.title)
         })
-        let data = try JSONFile.makeEncoder().encode(index)
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: fileURL, options: .atomic)
+        try JSONFile.write(index, to: fileURL)
         buckets = next
     }
 }

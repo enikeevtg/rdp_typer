@@ -59,6 +59,45 @@ struct PersistenceTests {
         #expect(ChatStore(fileURL: url).chats.isEmpty)
     }
 
+    @Test func failedHistoryWritesKeepExistingChat() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t())
+        let id = try #require(store.rows.first?.id)
+        let original = message("исходное")
+        #expect(store.append(original, to: id, limit: 1, now: t()))
+        let backup = url.deletingLastPathComponent().appendingPathComponent("saved-chats.json")
+        try FileManager.default.moveItem(at: url, to: backup)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+
+        #expect(!store.append(message("новое"), to: id, limit: 1, now: t()))
+        #expect(!store.deleteChat(id))
+        #expect(store.rows.first?.chat.messages == [original])
+        #expect(store.rows.first?.isActive == true)
+        #expect(store.storageIssue?.contains("chats.json") == true)
+
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: backup, to: url)
+        #expect(store.deleteChat(id))
+        #expect(store.storageIssue == nil)
+        #expect(ChatStore(fileURL: url).chats.isEmpty)
+    }
+
+    @Test func failedSyncSaveIsRetriedWithTheSameSnapshot() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        let open = [session("A", 1)]
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        store.sync(sessions: open, settings: defaults, now: t())
+        let id = try #require(store.rows.first?.id)
+        #expect(store.storageIssue != nil)
+
+        try FileManager.default.removeItem(at: url)
+        store.sync(sessions: open, settings: defaults, now: t())
+        #expect(store.storageIssue == nil)
+        #expect(ChatStore(fileURL: url).chats.first?.id == id)
+    }
+
     @Test func syncThatOnlyTouchesLastSeenIsThrottled() {
         let url = tempFile()
         let store = ChatStore(fileURL: url)

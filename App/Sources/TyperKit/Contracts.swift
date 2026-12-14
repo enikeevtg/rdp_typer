@@ -52,6 +52,7 @@ public struct ChatRow: Identifiable, Hashable, Sendable {
 
 @MainActor
 public protocol ChatStoring: AnyObject {
+    var storageIssue: String? { get }
     /// Сверху закреплённые, ниже остальные по последней отправке (без
     /// отправок — по заголовку), неактивные после активных.
     var rows: [ChatRow] { get }
@@ -61,13 +62,13 @@ public protocol ChatStoring: AnyObject {
     /// Чат открытого окна (для сочетания).
     func row(for session: SessionWindow) -> ChatRow?
     /// Добавляет сообщение и оставляет до `limit` последних незакреплённых сообщений.
-    func append(_ message: Message, to chatID: UUID, limit: Int, now: Date)
+    @discardableResult func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) -> Bool
     /// Обновляет результат повторной отправки существующего сообщения.
     func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date)
     /// Закрепляет сообщение. При снятии закрепления снова применяется лимит.
     func setMessagePinnedAt(_ date: Date?, messageID: UUID, chatID: UUID, limit: Int)
     func deleteMessage(_ messageID: UUID, in chatID: UUID)
-    func deleteChat(_ chatID: UUID)
+    @discardableResult func deleteChat(_ chatID: UUID) -> Bool
     func setPinned(_ pinned: Bool, chatID: UUID)
     func updateSettings(_ settings: ChatSettings, chatID: UUID)
 }
@@ -81,7 +82,8 @@ extension ChatStoring {
 @MainActor
 public protocol SettingsStoring: AnyObject {
     var settings: GlobalSettings { get }
-    func update(_ settings: GlobalSettings)
+    var storageIssue: String? { get }
+    @discardableResult func update(_ settings: GlobalSettings) -> Bool
 }
 
 @MainActor

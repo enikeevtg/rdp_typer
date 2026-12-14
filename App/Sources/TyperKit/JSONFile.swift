@@ -2,7 +2,32 @@
 
 import Foundation
 
-enum JSONFile {
+struct JSONFile {
+    let url: URL?
+    private var readIssue: Issue?
+    private var writeIssue: Issue?
+
+    init(url: URL?) { self.url = url }
+
+    var issue: String? { (writeIssue ?? readIssue)?.localizedDescription }
+
+    private enum Issue: LocalizedError {
+        case recovered(URL)
+        case read(URL, Error)
+        case write(URL, Error)
+
+        var errorDescription: String? {
+            switch self {
+            case .recovered(let backup):
+                "Повреждённый файл сохранён как «\(backup.lastPathComponent)»."
+            case .read(let url, let error):
+                "Не удалось прочитать «\(url.lastPathComponent)». После устранения ошибки перезапустите приложение. \(error.localizedDescription)"
+            case .write(let url, let error):
+                "Не удалось сохранить «\(url.lastPathComponent)». \(error.localizedDescription)"
+            }
+        }
+    }
+
     static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -26,29 +51,60 @@ enum JSONFile {
         return decoder
     }
 
-    /// Читает файл. Нет файла или он не читается — nil. Файл есть, но не
-    /// разбирается — переименовывает его в `<имя>.broken` и тоже nil.
-    static func load<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+    mutating func load<T: Decodable>(_ type: T.Type) -> T? {
+        guard let url else { return nil }
+        let data: Data
         do {
-            return try makeDecoder().decode(type, from: data)
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
         } catch {
-            moveAside(url)
+            readIssue = .read(url, error)
+            return nil
+        }
+        do {
+            return try Self.makeDecoder().decode(type, from: data)
+        } catch {
+            do {
+                readIssue = .recovered(try Self.moveAside(url))
+            } catch {
+                readIssue = .read(url, error)
+            }
             return nil
         }
     }
 
-    static func moveAside(_ url: URL) {
+    private static func moveAside(_ url: URL) throws -> URL {
         let fm = FileManager.default
-        let broken = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".broken")
-        try? fm.removeItem(at: broken)
-        try? fm.moveItem(at: url, to: broken)
+        let directory = url.deletingLastPathComponent()
+        let broken = directory.appendingPathComponent(url.lastPathComponent + ".broken")
+        do {
+            try fm.moveItem(at: url, to: broken)
+            return broken
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+            let unique = directory.appendingPathComponent(url.lastPathComponent + ".\(UUID().uuidString).broken")
+            try fm.moveItem(at: url, to: unique)
+            return unique
+        }
     }
 
-    static func save<T: Encodable>(_ value: T, to url: URL) {
-        guard let data = try? makeEncoder().encode(value) else { return }
-        try? FileManager.default.createDirectory(
+    mutating func save<T: Encodable>(_ value: T) -> Bool {
+        guard let url else { return true }
+        if case .read = readIssue { return false }
+        do {
+            try Self.write(value, to: url)
+            writeIssue = nil
+            return true
+        } catch {
+            writeIssue = .write(url, error)
+            return false
+        }
+    }
+
+    static func write<T: Encodable>(_ value: T, to url: URL) throws {
+        let data = try makeEncoder().encode(value)
+        try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: url, options: .atomic)
+        try data.write(to: url, options: .atomic)
     }
 }

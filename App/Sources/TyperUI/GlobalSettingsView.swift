@@ -35,6 +35,9 @@ public struct GlobalSettingsView: View {
 
     public var body: some View {
         Form {
+            if let issue = model.settingsStorageIssue {
+                Section { errorText(issue) }
+            }
             clientsSection
             Section("Настройки новой RDP-сессии") {
                 ChatSettingsForm(settings: $draft.defaultChatSettings)
