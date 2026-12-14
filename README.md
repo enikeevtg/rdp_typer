@@ -1,41 +1,31 @@
 # RDP Typer
 
-Набор текста в RDP без общего буфера обмена.
+RDP Typer набирает текст с Mac в удалённом окне Windows App нажатиями клавиш. Это работает и при отключённом общем буфере обмена.
 
-RDP Typer набирает текст с Mac в удалённом окне Windows App нажатиями клавиш.
+![Главное окно RDP Typer со списком сессий, историей и полем ввода](docs/screenshots/main-window.png)
 
-- Устройство и принятые решения — [docs/design.md](docs/design.md).
-- Приложение — `App/`, проверка первой версии — [docs/app-checks.md](docs/app-checks.md).
-- Прототип для проверки на Windows App — `Prototype/`, порядок проверки —
-  [docs/prototype-checks.md](docs/prototype-checks.md).
+## Установка
 
-## Приложение
+Для запуска нужна macOS 26 или новее. Для сборки из исходников нужен Xcode со Swift 6.2 или новее.
+
+Соберите установочный образ из корня репозитория.
 
 ```sh
-scripts/make-cert.sh                 # один раз: сертификат подписи «RDP Typer Dev»
+./scripts/make-cert.sh  # один раз на этом Mac
 cd App
-scripts/make-dmg.sh                  # → build/RDP-Typer-<версия>.dmg (и build/RDP Typer.app)
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+./scripts/make-dmg.sh
 ```
 
-Части пакета: `TyperKit` — модели, контракты служб, хранилища и правила
-RDP-сессий; `TyperSystem` — службы системы (набор, окна, режим клавиатуры,
-сочетания, строка меню, разрешения, автозапуск); `TyperUI` — модель
-приложения и окна SwiftUI; `RDPTyper` — точка входа. Версия — `App/VERSION`.
-Значок — `App/Resources/AppIcon.icns`, перерисовать: `scripts/make-icon.sh`.
-Проверить сборку на отдельных данных: `RDP_TYPER_DATA_DIR=<папка>`.
-Данные — `~/Library/Application Support/RDP Typer/` (`chats.json`,
-`settings.json`).
+Откройте `App/build/RDP-Typer-<версия>.dmg`, перетащите RDP Typer в «Программы» и запустите оттуда. При первом запуске разрешите «Универсальный доступ» и «Мониторинг ввода», затем перезапустите приложение.
 
-## Прототип
+## Как пользоваться
 
-```sh
-scripts/make-cert.sh                 # один раз: сертификат подписи «RDP Typer Dev»
-cd Prototype
-scripts/build-app.sh                 # → build/RDP Typer Proto.app
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
-```
+1. Откройте RDP-сессию в Windows App и поставьте курсор в нужное поле удалённого окна.
+2. Выберите сессию в RDP Typer, введите или вставьте текст и нажмите `Enter`. `⇧Enter` добавляет новую строку.
+3. Чтобы набрать содержимое буфера прямо в окне сессии, нажмите `⌃⌥⌘V`. Сочетание `⌃⌥⇧⌘V` оставляет в истории только отметку без текста.
 
-Тестам нужен Xcode (модуль `Testing`); активная папка сейчас — Command Line
-Tools, поэтому `DEVELOPER_DIR` задаётся явно (или один раз
-`sudo xcode-select -s /Applications/Xcode.app`).
+RDP Typer ведёт историю по сессиям и прекращает набор при смене окна. Скорость набора, обработку переводов строк и горячие клавиши можно настроить.
+
+![Глобальные настройки RDP Typer с параметрами набора и горячими клавишами](docs/screenshots/settings.png)
+
+[Устройство приложения](docs/design.md) · [Проверка сборки](docs/app-checks.md)
