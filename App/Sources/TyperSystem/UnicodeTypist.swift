@@ -88,9 +88,10 @@ final class KeyPoster: @unchecked Sendable {
 
     /// Unicode-строка в событии с кодом клавиши 0; не больше 20 единиц UTF-16
     /// за событие — длинную графему режем.
-    func unicode(_ text: String, holdMs: Int) {
+    func unicode(_ text: String, holdMs: Int, canContinue: () -> Bool) -> Bool {
         let utf16 = Array(text.utf16)
         for start in stride(from: 0, to: utf16.count, by: 20) {
+            if start != 0, !canContinue() { return false }
             let chunk = Array(utf16[start..<min(start + 20, utf16.count)])
             for down in [true, false] {
                 let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
@@ -100,6 +101,7 @@ final class KeyPoster: @unchecked Sendable {
                 if down { sleep(ms: holdMs) }
             }
         }
+        return true
     }
 
     /// ⇧Enter: Shift отдельными событиями flagsChanged вокруг Return.
@@ -283,11 +285,11 @@ public final class UnicodeTypist: TypingService {
             if switchedMode { poster.modeShortcut(.unicode) }
             var typed = 0
             var shownPercent = 0
-            for step in steps {
+            typing: for step in steps {
                 if !canType() { break }
                 switch step {
                 case .text(let text):
-                    poster.unicode(text, holdMs: settings.holdMs)
+                    if !poster.unicode(text, holdMs: settings.holdMs, canContinue: canType) { break typing }
                 case .returnKey(shift: true):
                     poster.shiftReturn(holdMs: settings.holdMs)
                 case .returnKey(shift: false):

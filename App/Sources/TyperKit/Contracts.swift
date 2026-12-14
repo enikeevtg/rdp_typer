@@ -93,7 +93,7 @@ public protocol WindowService: AnyObject {
     func configure(clients: [RDPClient])
     /// Сессия, окно которой сейчас впереди; nil — впереди не окно сессии.
     func frontmostSession() -> SessionWindow?
-    /// Проверка перед набором учётных данных. Сам список сессий не меняется.
+    /// Проверка целевого окна во время набора. Сам список сессий не меняется.
     func isFocused(_ window: WindowRef, in session: CredentialSession) -> Bool
     /// Делает окно главным, поднимает и активирует клиент — macOS
     /// переключает рабочий стол. `completion(true)` — окно в фокусе.
@@ -134,7 +134,7 @@ public struct TypingRequest: Sendable {
     public var waitForModifierRelease: Bool
     /// Готовые шаги для учётных данных, в обход правил обработки обычного текста.
     public var credentialSteps: [TypingStep]?
-    /// Набор учётных данных прекращается, как только цель перестаёт быть в фокусе.
+    /// При потере фокуса целевого окна набор прекращается.
     public var verifyFocus: (@MainActor @Sendable () -> Bool)?
 
     public init(

@@ -39,6 +39,8 @@ struct Delivery {
         case raise(SessionWindow)
         /// Набрать в то, что сейчас впереди.
         case front(pid: Int32)
+        /// Набрать в конкретное окно сессии, пока оно впереди.
+        case frontSession(SessionWindow, TyperKit.WindowRef)
         /// Набирать некуда.
         case none
     }
@@ -281,6 +283,7 @@ public final class AppModel {
         guard let row = row(chatID) else { return "Запись RDP-сессии удалена" }
         if isTyping { return "Идёт набор" }
         if isShowingSessionWindow { return "Идёт переход к окну сессии" }
+        if pendingConfirmation != nil { return "Ожидается подтверждение набора длинного текста" }
         if !permissions.accessibility { return "Нет разрешения «Универсальный доступ»" }
         if !row.isActive { return "Окно сессии закрыто" }
         return nil
@@ -557,12 +560,14 @@ public final class AppModel {
 
     /// Согласие на длинный текст.
     public func confirm(_ confirmation: LongTextConfirmation) {
-        if pendingConfirmation?.id == confirmation.id { pendingConfirmation = nil }
-        perform(confirmation.delivery, target: confirmation.delivery.confirmedTarget)
+        guard let pending = pendingConfirmation, pending.id == confirmation.id else { return }
+        pendingConfirmation = nil
+        perform(pending.delivery, target: pending.delivery.confirmedTarget)
     }
 
     /// Отказ от длинного текста: ничего не набирается, черновик остаётся.
-    public func cancelPendingConfirmation() {
+    public func cancelPendingConfirmation(_ confirmation: LongTextConfirmation) {
+        guard pendingConfirmation?.id == confirmation.id else { return }
         pendingConfirmation = nil
     }
 
@@ -573,6 +578,8 @@ public final class AppModel {
             errorMessage = "Набор отменён: сочетание нажато не в окне сессии, вернуть это окно нельзя"
         case .front(let pid):
             type(delivery, pid: pid)
+        case let .frontSession(session, window):
+            type(delivery, in: session, window: window)
         case .raise(let session):
             isTyping = true
             isTypingCredentials = delivery.credential != nil
@@ -605,33 +612,38 @@ public final class AppModel {
                     drafts[chatID] = nil
                     secretLocks.remove(chatID)
                 }
-                type(delivery, pid: window.pid, focusedWindow: window)
+                type(delivery, in: session, window: window)
             }
         }
     }
 
-    private func type(_ delivery: Delivery, pid: Int32, focusedWindow: TyperKit.WindowRef? = nil) {
+    private func type(_ delivery: Delivery, in session: SessionWindow, window: TyperKit.WindowRef) {
+        let identity = delivery.credential?.session ?? CredentialSession(
+            clientBundleID: session.clientBundleID, title: session.title
+        )
+        let requiresUnlockedCredentials = delivery.credential != nil
+        type(delivery, pid: window.pid) { [weak self] in
+            guard let self, !requiresUnlockedCredentials || credentials?.isUnlocked == true else { return false }
+            return windows.isFocused(window, in: identity)
+        }
+    }
+
+    private func type(_ delivery: Delivery, pid: Int32, verifyFocus: (@MainActor @Sendable () -> Bool)? = nil) {
         isTyping = true
         errorMessage = nil
         let total = delivery.credential?.steps.count ?? delivery.text.count
         progress = TypingProgress(typed: 0, total: total)
         statusBar.showProgress(typed: 0, total: total)
-        var request = TypingRequest(
+        let request = TypingRequest(
             text: delivery.text,
             settings: delivery.settings,
             client: delivery.client,
             clientPID: pid,
             switchKeyboardMode: delivery.switchKeyboardMode,
-            waitForModifierRelease: delivery.waitForModifierRelease
+            waitForModifierRelease: delivery.waitForModifierRelease,
+            credentialSteps: delivery.credential?.steps,
+            verifyFocus: verifyFocus
         )
-        if let credential = delivery.credential, let focusedWindow {
-            let session = credential.session
-            request.credentialSteps = credential.steps
-            request.verifyFocus = { [weak self] in
-                guard let self, credentials?.isUnlocked == true else { return false }
-                return windows.isFocused(focusedWindow, in: session)
-            }
-        }
         typing.type(request) { [weak self] result in
             self?.finish(delivery, result: result)
         }
@@ -704,30 +716,32 @@ public final class AppModel {
 
     /// Набор буфера обмена в окно впереди.
     func handleHotKey(_ action: HotKeyAction) {
-        guard !isRecordingHotKey, !isTyping, !isShowingSessionWindow else { return }
+        guard !isRecordingHotKey, !isTyping, !isShowingSessionWindow, pendingConfirmation == nil else { return }
         guard let text = clipboard.readString(), !text.isEmpty else { return }
         let secret = action == .typeClipboardSecret
 
         if let session = windows.frontmostSession() {
-            syncSessions()
-            if let row = chats.row(for: session),
-               let pid = session.window?.pid ?? frontmostApplication()?.pid {
-                request(
-                    Delivery(
-                        text: text,
-                        settings: row.chat.settings,
-                        client: client(for: session.clientBundleID),
-                        target: .front(pid: pid),
-                        confirmedTarget: session.window == nil ? .none : .raise(session),
-                        switchKeyboardMode: settings.switchKeyboardMode,
-                        waitForModifierRelease: true,
-                        history: .init(chatID: row.id, entry: .new(secret: secret, source: .clipboard)),
-                        draftChatID: nil
-                    ),
-                    fromHotKey: true
-                )
+            guard let window = session.window else {
+                report(.unavailable, for: session)
                 return
             }
+            syncSessions()
+            let row = chats.row(for: session)
+            request(
+                Delivery(
+                    text: text,
+                    settings: row?.chat.settings ?? settings.defaultChatSettings,
+                    client: client(for: session.clientBundleID),
+                    target: .frontSession(session, window),
+                    confirmedTarget: .raise(session),
+                    switchKeyboardMode: settings.switchKeyboardMode,
+                    waitForModifierRelease: true,
+                    history: row.map { .init(chatID: $0.id, entry: .new(secret: secret, source: .clipboard)) },
+                    draftChatID: nil
+                ),
+                fromHotKey: true
+            )
+            return
         }
 
         // Впереди не сессия: настройки по умолчанию, без режима и истории.

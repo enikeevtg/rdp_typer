@@ -21,6 +21,7 @@ public struct MainWindowView: View {
     }
 
     public var body: some View {
+        let pending = model.pendingConfirmation
         HStack(spacing: 0) {
             Sidebar(
                 model: model,
@@ -40,15 +41,15 @@ public struct MainWindowView: View {
         }
         .frame(minWidth: 640, minHeight: 420)
         .alert(
-            model.pendingConfirmation?.title ?? "",
+            pending?.title ?? "",
             isPresented: Binding(
-                get: { model.pendingConfirmation != nil },
-                set: { if !$0 { model.cancelPendingConfirmation() } }
+                get: { pending != nil && model.pendingConfirmation?.id == pending?.id },
+                set: { if !$0, let pending { model.cancelPendingConfirmation(pending) } }
             ),
-            presenting: model.pendingConfirmation
+            presenting: pending
         ) { confirmation in
             Button("Набрать") { model.confirm(confirmation) }
-            Button("Отмена", role: .cancel) { model.cancelPendingConfirmation() }
+            Button("Отмена", role: .cancel) { model.cancelPendingConfirmation(confirmation) }
         } message: { _ in
             Text("Текст длиннее \(Texts.characters(model.settings.confirmThreshold)). Курсор в окне сессии должен стоять там, куда набирать.")
         }

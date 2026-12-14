@@ -81,6 +81,10 @@ struct AppModelTests {
         #expect(request.client == Harness.client)
         #expect(request.switchKeyboardMode)
         #expect(!request.waitForModifierRelease)
+        h.windows.frontmost = Harness.session
+        #expect(request.verifyFocus?() == true)
+        h.windows.frontmost?.window = WindowRef(pid: Harness.window.pid, token: 8)
+        #expect(request.verifyFocus?() == false)
         #expect(h.model.draft(for: h.chatID).isEmpty)
         #expect(h.model.isTyping)
         #expect(!h.model.canSend(chatID: h.chatID))
@@ -138,17 +142,45 @@ struct AppModelTests {
         #expect(h.windows.raised == [Harness.window])
         #expect(h.typing.requests.map(\.text) == ["1234567890"])
         #expect(h.model.draft(for: h.chatID).isEmpty)
+
+        h.typing.finish()
+        h.model.confirm(confirmation)
+        #expect(h.typing.requests.count == 1)
     }
 
-    @Test func declinedLongTextKeepsDraft() {
+    @Test func declinedLongTextKeepsDraft() throws {
         let h = Harness(settings: GlobalSettings(confirmThreshold: 5))
         h.model.setDraft("1234567890", for: h.chatID)
         h.model.send(chatID: h.chatID, secret: false)
-        h.model.cancelPendingConfirmation()
+        let confirmation = try #require(h.model.pendingConfirmation)
+        h.model.cancelPendingConfirmation(confirmation)
+        h.model.confirm(confirmation)
         #expect(h.model.pendingConfirmation == nil)
         #expect(h.windows.raised.isEmpty)
         #expect(h.typing.requests.isEmpty)
         #expect(h.model.draft(for: h.chatID) == "1234567890")
+    }
+
+    @Test func staleActionsAndHotKeysDoNotChangeTheCurrentConfirmation() throws {
+        let h = Harness(settings: GlobalSettings(confirmThreshold: 5))
+        h.model.setDraft("первый текст", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: false)
+        let first = try #require(h.model.pendingConfirmation)
+        h.model.cancelPendingConfirmation(first)
+
+        h.model.setDraft("второй текст", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: false)
+        let second = try #require(h.model.pendingConfirmation)
+        h.windows.frontmost = Harness.session
+        h.clipboard.text = "текст из буфера"
+        h.hotKeys.press(.typeClipboard)
+        h.model.confirm(first)
+        h.model.cancelPendingConfirmation(first)
+        #expect(h.model.pendingConfirmation?.id == second.id)
+        #expect(h.typing.requests.isEmpty)
+
+        h.model.confirm(second)
+        #expect(h.typing.requests.map(\.text) == ["второй текст"])
     }
 
     @Test func failedRaiseKeepsDraft() {
@@ -307,6 +339,9 @@ struct AppModelTests {
         #expect(request.clientPID == 42)
         #expect(request.waitForModifierRelease)
         #expect(request.switchKeyboardMode)
+        #expect(request.verifyFocus?() == true)
+        h.windows.frontmost = nil
+        #expect(request.verifyFocus?() == false)
         h.typing.finish()
         #expect(h.messages[0].text == "из буфера")
         #expect(h.messages[0].source == .clipboard)
@@ -334,6 +369,7 @@ struct AppModelTests {
         #expect(request.clientPID == 99)
         #expect(!request.switchKeyboardMode)
         #expect(request.waitForModifierRelease)
+        #expect(request.verifyFocus == nil)
         h.typing.finish()
         #expect(h.messages.isEmpty)
     }
