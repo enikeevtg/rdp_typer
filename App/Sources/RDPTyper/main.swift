@@ -163,6 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(string: "Набор текста в RDP без общего буфера обмена")
+        ])
+    }
+
     private func makeWindow(title: String, size: NSSize, autosave: String, content: some View) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
@@ -187,6 +193,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu()
 
         let app = NSMenu()
+        let about = NSMenuItem(title: "О RDP Typer", action: #selector(showAbout), keyEquivalent: "")
+        about.target = self
+        app.addItem(about)
+        app.addItem(.separator())
         let settings = NSMenuItem(title: "Настройки…", action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         app.addItem(settings)

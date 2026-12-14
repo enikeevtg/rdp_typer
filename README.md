@@ -1,7 +1,8 @@
 # RDP Typer
 
-Набирает текст нажатиями клавиш в другом приложении — для RDP-сессий
-(Windows App) с выключенным буфером обмена.
+Набор текста в RDP без общего буфера обмена.
+
+RDP Typer набирает текст с Mac в удалённом окне Windows App нажатиями клавиш.
 
 - Устройство и принятые решения — [docs/design.md](docs/design.md).
 - Приложение — `App/`, проверка первой версии — [docs/app-checks.md](docs/app-checks.md).
@@ -18,7 +19,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
 ```
 
 Части пакета: `TyperKit` — модели, контракты служб, хранилища и правила
-чатов; `TyperSystem` — службы системы (набор, окна, режим клавиатуры,
+RDP-сессий; `TyperSystem` — службы системы (набор, окна, режим клавиатуры,
 сочетания, строка меню, разрешения, автозапуск); `TyperUI` — модель
 приложения и окна SwiftUI; `RDPTyper` — точка входа. Версия — `App/VERSION`.
 Значок — `App/Resources/AppIcon.icns`, перерисовать: `scripts/make-icon.sh`.
