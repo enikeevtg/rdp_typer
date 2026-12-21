@@ -57,7 +57,7 @@ struct CredentialTests {
         #expect(try Data(contentsOf: url) == saved)
     }
 
-    @Test func credentialStepsUseLiteralSpacesAndIndependentTransitions() throws {
+    @Test func credentialStepsUseLiteralSpacesAndSkipDisabledLoginTransition() throws {
         var record = Credential()
         record.name = "  Профиль "
         record.login = "x"
@@ -69,11 +69,15 @@ struct CredentialTests {
             .text("x"), .returnKey(shift: false), .text(" "), .text("y"), .text(" "), .returnKey(shift: false),
         ])
         record.typesLogin = false
-        #expect(record.typingSteps == [
-            .returnKey(shift: false), .text(" "), .text("y"), .text(" "), .returnKey(shift: false),
-        ])
-        record.afterLogin = .none
-        #expect(record.typingSteps == [.text(" "), .text("y"), .text(" "), .returnKey(shift: false)])
+        for transition in CredentialTransition.allCases {
+            record.afterLogin = transition
+            #expect(record.typingSteps == [.text(" "), .text("y"), .text(" "), .returnKey(shift: false)])
+        }
+        record.afterPassword = .tab
+        #expect(record.typingSteps == [.text(" "), .text("y"), .text(" "), .tab, .returnKey(shift: false)])
+        record.afterLogin = .tab
+        record.typesLogin = true
+        #expect(record.typingSteps == [.text("x"), .tab, .text(" "), .text("y"), .text(" "), .tab, .returnKey(shift: false)])
         var duplicate = record
         duplicate.name = "профиль"
         #expect(throws: CredentialValidationError.duplicateName) { try Credential.validated([record, duplicate]) }

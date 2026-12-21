@@ -336,6 +336,103 @@ struct AppModelTests {
         #expect(h.model.errorMessage == "Окно не вышло вперёд")
     }
 
+    @Test func opensClosedChatFromItsFileAndRaisesItAfterConnection() throws {
+        let h = Harness()
+        let id = h.chatID
+        let file = URL(fileURLWithPath: "/tmp/Test server.RDP")
+        h.model.updateConnectionFile(file, chatID: id)
+        h.model.setDraft("черновик", for: id)
+        h.windows.open([])
+        #expect(h.model.row(id)?.isActive == false)
+        #expect(h.model.canOpenSession(chatID: id))
+
+        h.model.openSession(chatID: id)
+        h.model.openSession(chatID: id)
+        #expect(h.windows.launchedConnections.count == 1)
+        #expect(h.windows.launchedConnections.first?.0 == file)
+        #expect(h.windows.launchedConnections.first?.1 == Harness.client.bundleID)
+        #expect(h.model.isConnecting(id))
+        h.windows.finishConnectionLaunch?(.success(()))
+        #expect(h.model.isConnecting(id))
+        #expect(!h.model.canSend(chatID: id))
+
+        var reopened = Harness.session
+        reopened.window = WindowRef(pid: 42, token: 9)
+        h.windows.open([reopened])
+        #expect(h.model.row(id)?.session == reopened)
+        #expect(!h.model.isConnecting(id))
+        h.model.openSession(chatID: id)
+        #expect(h.windows.raised == [try #require(reopened.window)])
+        #expect(h.windows.launchedConnections.count == 1)
+        #expect(h.typing.requests.isEmpty)
+        #expect(h.model.draft(for: id) == "черновик")
+    }
+
+    @Test func launchesSavedWindowsDeviceAndProtectsAgainstDuplicateRequests() throws {
+        let h = Harness()
+        let id = h.chatID
+        h.model.updateConnectionMethod(.savedDevice, deviceName: "Избранный сервер", chatID: id)
+        h.windows.open([])
+        #expect(h.model.row(id)?.isActive == false)
+        #expect(h.model.canOpenSession(chatID: id))
+        h.model.openSession(chatID: id)
+        h.model.openSession(chatID: id)
+        #expect(h.windows.launchedDevices == ["Избранный сервер"])
+        #expect(h.windows.launchedConnections.isEmpty)
+        h.windows.finishConnectionLaunch?(.success(()))
+        #expect(h.model.isConnecting(id))
+        var reopened = Harness.session
+        reopened.window = WindowRef(pid: 42, token: 9)
+        h.windows.open([reopened])
+        #expect(!h.model.isConnecting(id))
+        h.model.openSession(chatID: id)
+        #expect(h.windows.raised == [try #require(reopened.window)])
+        #expect(h.windows.launchedDevices.count == 1)
+        #expect(h.typing.requests.isEmpty)
+    }
+
+    @Test func savedDeviceCanBeLaunchedByTitleAndRequiresAccessibility() {
+        let h = Harness()
+        let id = h.chatID
+        h.model.setDraft("text", for: id)
+        h.model.send(chatID: id, secret: false)
+        h.typing.finish()
+        h.windows.open([])
+        h.permissions.state.accessibility = false
+        h.permissions.onChange?()
+        #expect(!h.model.canOpenSession(chatID: id))
+        h.model.openSession(chatID: id)
+        #expect(h.windows.launchedDevices.isEmpty)
+        h.permissions.state.accessibility = true
+        h.permissions.onChange?()
+        h.model.openSession(chatID: id)
+        #expect(h.windows.launchedDevices == [Harness.session.title])
+    }
+
+    @Test func connectionFailureCanBeRetriedAndBindingsArePerChat() throws {
+        struct MissingFile: LocalizedError {
+            var errorDescription: String? { "Файл недоступен" }
+        }
+        let other = SessionWindow(clientBundleID: Harness.client.bundleID, title: "Другой сервер", window: WindowRef(pid: 42, token: 8))
+        let h = Harness(sessions: [Harness.session, other])
+        let id = try #require(h.model.rows.first { $0.chat.title == Harness.session.title }?.id)
+        let otherID = try #require(h.model.rows.first { $0.chat.title == other.title }?.id)
+        h.model.updateConnectionFile(URL(fileURLWithPath: "/tmp/example.rdp"), chatID: id)
+        h.model.updateConnectionFile(URL(fileURLWithPath: "/tmp/example.txt"), chatID: otherID)
+        #expect(h.model.row(otherID)?.chat.connectionFilePath == nil)
+        h.windows.open([])
+        h.model.openSession(chatID: id)
+        h.windows.finishConnectionLaunch?(.failure(MissingFile()))
+        #expect(h.model.errorMessage?.contains("Файл недоступен") == true)
+        #expect(!h.model.isConnecting(id))
+        h.model.openSession(chatID: id)
+        #expect(h.windows.launchedConnections.count == 2)
+        h.windows.finishConnectionLaunch?(.success(()))
+        h.model.updateConnectionFile(nil, chatID: id)
+        #expect(!h.model.isConnecting(id))
+        #expect(!h.model.canOpenSession(chatID: id))
+    }
+
     @Test func hotKeyInSessionTypesWithChatSettingsAndSaves() {
         let h = Harness()
         let custom = ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 3, holdMs: 2)
@@ -452,6 +549,85 @@ struct AppModelTests {
         #expect(h.messages.first?.result == .stopped(typed: 2, reason: "нажатие клавиши"))
         // Повтор не трогает поле.
         #expect(h.model.draft(for: h.chatID) == "черновик")
+    }
+
+    @Test func resumeUsesOriginalPreparedTextAndAllowsAnotherInterruption() throws {
+        let h = Harness()
+        let originalSettings = ChatSettings(newline: .shiftEnter, stripIndent: true)
+        h.model.updateChatSettings(originalSettings, chatID: h.chatID)
+        h.model.setDraft("  A  B\r\n\tC👩‍💻", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: false)
+        #expect(h.model.progress?.total == 7)
+        h.typing.finish(.stopped(typed: 2, reason: "стоп"))
+        let original = try #require(h.messages.first)
+        #expect(original.stoppedSettings == originalSettings)
+        #expect(original.stoppedLength == 7)
+
+        h.model.updateChatSettings(ChatSettings(), chatID: h.chatID)
+        h.model.setDraft("другой черновик", for: h.chatID)
+        let review = try #require(h.model.resumeReview(messageID: original.id, chatID: h.chatID))
+        #expect(review.text == " B\nC👩‍💻")
+        #expect(h.typing.requests.count == 1)
+        h.model.resume(review, text: review.text)
+        let request = try #require(h.typing.requests.last)
+        #expect(request.settings.newline == .shiftEnter)
+        #expect(!request.settings.stripIndent)
+        #expect(TypingSteps.make(request.text, request.settings) == [
+            .text(" "), .text("B"), .returnKey(shift: true), .text("C"), .text("👩‍💻")
+        ])
+        #expect(h.model.draft(for: h.chatID) == "другой черновик")
+        h.typing.finish(.stopped(typed: 1, reason: "стоп"))
+        let continuation = try #require(h.messages.last)
+        #expect(continuation.id != original.id)
+        #expect(h.model.resumeReview(messageID: continuation.id, chatID: h.chatID)?.text == "B\nC👩‍💻")
+    }
+
+    @Test func resumeRejectsStaleWindowAndSecretMessages() throws {
+        let h = Harness()
+        h.model.setDraft("abc", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: false)
+        h.typing.finish(.stopped(typed: 1, reason: "стоп"))
+        let review = try #require(h.model.resumeReview(messageID: h.messages[0].id, chatID: h.chatID))
+        var newSession = Harness.session
+        newSession.window = WindowRef(pid: Harness.window.pid, token: 9)
+        h.windows.open([newSession])
+        h.model.resume(review, text: review.text)
+        #expect(h.typing.requests.count == 1)
+
+        h.model.setDraft("secret", for: h.chatID)
+        h.model.send(chatID: h.chatID, secret: true)
+        h.typing.finish(.stopped(typed: 1, reason: "стоп"))
+        let mark = try #require(h.messages.last)
+        #expect(mark.text == nil)
+        #expect(mark.stoppedSettings == nil)
+        #expect(h.model.resumeReview(messageID: mark.id, chatID: h.chatID) == nil)
+    }
+
+    @Test func olderInterruptedMessageAllowsManualReview() throws {
+        let h = Harness()
+        let old = Message(date: h.date, text: "  a", length: 3, source: .field,
+                          result: .stopped(typed: 2, reason: "стоп"))
+        h.chats.append(old, to: h.chatID, limit: 3, now: h.date)
+        h.model.updateChatSettings(ChatSettings(stripIndent: true), chatID: h.chatID)
+        let review = try #require(h.model.resumeReview(messageID: old.id, chatID: h.chatID))
+        #expect(review.message.stoppedSettings == nil)
+        #expect(review.text.isEmpty)
+        #expect(h.typing.requests.isEmpty)
+        h.model.resume(review, text: "a")
+        #expect(h.typing.requests.last?.text == "a")
+    }
+
+    @Test func inputHeightGrowsForNewlinesAndWrappedTextWithinLimits() {
+        let empty = InputTextView.preferredHeight(text: "", width: 300)
+        let two = InputTextView.preferredHeight(text: "one\ntwo", width: 300)
+        let three = InputTextView.preferredHeight(text: "one\ntwo\n", width: 300)
+        let eight = InputTextView.preferredHeight(text: String(repeating: "line\n", count: 7) + "line", width: 300)
+        let many = InputTextView.preferredHeight(text: String(repeating: "line\n", count: 50), width: 300)
+        #expect(empty == two)
+        #expect(three > two)
+        #expect(eight > three)
+        #expect(many == eight)
+        #expect(InputTextView.preferredHeight(text: String(repeating: "text ", count: 25), width: 100) > empty)
     }
 
     @Test func historyActions() {

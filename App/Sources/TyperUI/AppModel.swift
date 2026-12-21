@@ -25,6 +25,16 @@ public struct LongTextConfirmation: Identifiable {
     }
 }
 
+struct ResumeReview: Identifiable {
+    let id = UUID()
+    let chatID: UUID
+    let session: CredentialSession
+    let window: TyperKit.WindowRef?
+    let message: Message
+    let text: String
+    let settings: ChatSettings
+}
+
 /// Приложение впереди (для набора по сочетанию вне сессии).
 struct FrontApplication {
     var pid: Int32
@@ -95,6 +105,8 @@ public final class AppModel {
     /// Идёт отправка: подъём окна или набор.
     public private(set) var isTyping = false
     private var isShowingSessionWindow = false
+    /// Запуски, для которых окно клиента ещё не обнаружено.
+    private var connecting: [UUID: UUID] = [:]
     private var cancelledWhileFocusing = false
     private var isTypingCredentials = false {
         didSet {
@@ -216,11 +228,41 @@ public final class AppModel {
         refreshRows()
     }
 
+    var canManageChatData: Bool { !isTyping && pendingConfirmation == nil }
+
+    func clearHistory(_ chatID: UUID, expectedSession: CredentialSession) {
+        guard canManageChatData, let row = row(chatID), CredentialSession(row.chat) == expectedSession else {
+            errorMessage = "Сессия изменилась. Откройте диалог очистки истории заново."
+            return
+        }
+        chats.clearHistory(chatID)
+        refreshRows()
+    }
+
+    func deleteCredentials(_ chatID: UUID, expectedSession: CredentialSession, expectedCount: Int) {
+        guard canManageChatData, let row = row(chatID), CredentialSession(row.chat) == expectedSession,
+              credentialCount(for: expectedSession) == expectedCount else {
+            errorMessage = "Сессия или её учётные данные изменились. Откройте диалог удаления заново."
+            return
+        }
+        do {
+            try credentials?.store.remove(expectedSession)
+        } catch {
+            errorMessage = Texts.credentialError(error)
+            return
+        }
+        if credentials?.editor?.session == expectedSession {
+            closeCredentialSettings()
+            onCloseCredentialSettings?()
+        }
+        syncSessions()
+    }
+
     /// Удаляет чат с историей. Окно открыто — чат тут же появится пустым.
     public func deleteChat(
         _ chatID: UUID, expectedSession: CredentialSession? = nil, expectedCredentialCount: Int? = nil
     ) {
-        guard let row = row(chatID) else { return }
+        guard canManageChatData, let row = row(chatID) else { return }
         let session = CredentialSession(row.chat)
         let count = credentialCount(for: session)
         guard expectedSession.map({ $0 == session }) != false, expectedCredentialCount.map({ $0 == count }) != false else {
@@ -254,10 +296,33 @@ public final class AppModel {
         refreshRows()
     }
 
+    func updateConnectionFile(_ url: URL?, chatID: UUID) {
+        if let url, !url.isFileURL || url.pathExtension.lowercased() != "rdp" {
+            errorMessage = "Выберите файл подключения с расширением .rdp."
+            return
+        }
+        if chats.updateConnectionFile(url?.standardizedFileURL.path, chatID: chatID) {
+            connecting[chatID] = nil
+        }
+        refreshRows()
+    }
+
+    func updateConnectionMethod(_ method: ConnectionMethod, deviceName: String? = nil, chatID: UUID) {
+        guard let row = row(chatID) else { return }
+        if method == .savedDevice {
+            guard row.chat.clientBundleID == RDPClient.windowsApp.bundleID else { return }
+        }
+        let name = deviceName.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        if chats.updateConnectionMethod(method, deviceName: name, chatID: chatID) {
+            connecting[chatID] = nil
+        }
+        refreshRows()
+    }
+
     private func syncSessions() {
         chats.sync(
             sessions: windows.sessions, settings: settings, now: now(),
-            retaining: credentials?.store.sessions ?? []
+            retaining: credentials?.store.sessions ?? [], preferring: Set(connecting.keys)
         )
         refreshRows()
     }
@@ -266,6 +331,7 @@ public final class AppModel {
         rows = chats.rows
         chatStorageIssue = chats.storageIssue
         let ids = Set(rows.map(\.id))
+        connecting = connecting.filter { id, _ in rows.contains { $0.id == id && !$0.isActive } }
         drafts = drafts.filter { ids.contains($0.key) }
         secretLocks = secretLocks.intersection(ids)
         if let selected = selectedChatID, ids.contains(selected) { return }
@@ -479,6 +545,78 @@ public final class AppModel {
         }
     }
 
+    func isConnecting(_ chatID: UUID) -> Bool { connecting[chatID] != nil }
+
+    func canOpenSession(chatID: UUID) -> Bool {
+        guard let row = row(chatID) else { return false }
+        if row.isActive { return canShowSessionWindow(chatID: chatID) }
+        guard !isTyping, !isShowingSessionWindow, pendingConfirmation == nil,
+              !isConnecting(chatID), settings.clients.contains(where: { $0.bundleID == row.chat.clientBundleID }) else { return false }
+        switch row.chat.effectiveConnectionMethod {
+        case .file: return row.chat.connectionFilePath != nil
+        case .savedDevice:
+            return permissions.accessibility && !row.chat.effectiveConnectionDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// Двойной клик открывает активное окно или запускает сохранённое подключение.
+    func openSession(chatID: UUID) {
+        guard let row = row(chatID) else { return }
+        if row.isActive {
+            showSessionWindow(chatID: chatID)
+            return
+        }
+        guard !isTyping, !isShowingSessionWindow, pendingConfirmation == nil, !isConnecting(chatID) else { return }
+        guard settings.clients.contains(where: { $0.bundleID == row.chat.clientBundleID }) else {
+            errorMessage = "Добавьте RDP-клиент этой сессии в настройки приложения."
+            return
+        }
+        let method = row.chat.effectiveConnectionMethod
+        let deviceName = row.chat.effectiveConnectionDeviceName
+        if method == .savedDevice {
+            guard permissions.accessibility else {
+                errorMessage = "Для запуска сохранённого устройства нужен «Универсальный доступ»."
+                return
+            }
+            guard !deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorMessage = "Укажите имя устройства в настройках сессии."
+                return
+            }
+        } else if row.chat.connectionFilePath == nil {
+            errorMessage = "Выберите файл .rdp в настройках сессии «\(row.chat.title)»."
+            return
+        }
+        errorMessage = nil
+        let title = row.chat.title
+        let attempt = UUID()
+        connecting[chatID] = attempt
+        isShowingSessionWindow = true
+        let completion: (Result<Void, Error>) -> Void = { [weak self] result in
+            guard let self else { return }
+            isShowingSessionWindow = false
+            guard connecting[chatID] == attempt else { return }
+            switch result {
+            case .failure(let error):
+                connecting[chatID] = nil
+                errorMessage = "Не удалось подключиться к «\(title)»: \(error.localizedDescription)"
+            case .success:
+                syncSessions()
+                guard connecting[chatID] == attempt else { return }
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(60))
+                    guard let self, connecting[chatID] == attempt else { return }
+                    connecting[chatID] = nil
+                    errorMessage = "Окно «\(title)» пока не появилось. Проверьте подключение в RDP-клиенте."
+                }
+            }
+        }
+        if method == .savedDevice {
+            windows.launchSavedDevice(named: deviceName, completion: completion)
+        } else if let path = row.chat.connectionFilePath {
+            windows.launchConnection(file: URL(fileURLWithPath: path), clientBundleID: row.chat.clientBundleID, completion: completion)
+        }
+    }
+
     private func report(_ error: WindowLookupError, for session: SessionWindow) {
         switch error {
         case .ambiguous:
@@ -501,6 +639,37 @@ public final class AppModel {
     public func resend(messageID: UUID, chatID: UUID) {
         guard let text = message(messageID, in: chatID)?.text, !text.isEmpty else { return }
         deliver(text, history: .init(chatID: chatID, entry: .resend(messageID: messageID)), clearsDraft: false)
+    }
+
+    func resumeReview(messageID: UUID, chatID: UUID) -> ResumeReview? {
+        guard canSend(chatID: chatID), let row = row(chatID),
+              let message = message(messageID, in: chatID),
+              case .stopped = message.result else { return nil }
+        var settings = message.stoppedSettings ?? row.chat.settings
+        let remaining = message.remainingText(settings: settings) ?? ""
+        guard !remaining.isEmpty || message.stoppedSettings == nil else { return nil }
+        // Остаток уже обработан. Пробелы в его начале могут быть частью строки.
+        settings.stripIndent = false
+        return ResumeReview(chatID: chatID, session: CredentialSession(row.chat), window: row.session?.window, message: message,
+                            text: remaining, settings: settings)
+    }
+
+    func resume(_ review: ResumeReview, text: String) {
+        guard !text.isEmpty, canSend(chatID: review.chatID), let row = row(review.chatID),
+              CredentialSession(row.chat) == review.session,
+              message(review.message.id, in: review.chatID) == review.message,
+              let session = row.session, review.window == nil || session.window == review.window else {
+            errorMessage = "Сессия или сообщение изменились. Проверьте остаток текста заново."
+            return
+        }
+        let target = Delivery.Target.raise(session)
+        perform(Delivery(
+            text: text, settings: review.settings, client: client(for: session.clientBundleID),
+            target: target, confirmedTarget: target, switchKeyboardMode: settings.switchKeyboardMode,
+            waitForModifierRelease: false,
+            history: .init(chatID: review.chatID, entry: .new(secret: false, source: .field)),
+            draftChatID: nil
+        ), target: target)
     }
 
     /// Текст сообщения — в поле ввода (вместо черновика), чтобы поправить.
@@ -640,7 +809,7 @@ public final class AppModel {
     private func type(_ delivery: Delivery, pid: Int32, verifyFocus: (@MainActor @Sendable () -> Bool)? = nil) {
         isTyping = true
         errorMessage = nil
-        let total = delivery.credential?.steps.count ?? delivery.text.count
+        let total = delivery.credential?.steps.count ?? TypingSteps.prepare(delivery.text, delivery.settings).count
         progress = TypingProgress(typed: 0, total: total)
         statusBar.showProgress(typed: 0, total: total)
         let request = TypingRequest(
@@ -677,6 +846,7 @@ public final class AppModel {
             }
         } else if let history = delivery.history {
             let date = now()
+            let stoppedSettings: ChatSettings? = if case .stopped = result { delivery.settings } else { nil }
             switch history.entry {
             case let .new(secret, source):
                 let message = Message(
@@ -684,14 +854,16 @@ public final class AppModel {
                     text: secret ? nil : delivery.text,
                     length: delivery.text.count,
                     source: source,
-                    result: result
+                    result: result,
+                    stoppedSettings: secret ? nil : stoppedSettings
                 )
                 let saved = chats.append(message, to: history.chatID, limit: settings.historyLimit, now: date)
                 if !saved, let chatID = delivery.draftChatID, drafts[chatID] == nil, !secret {
                     drafts[chatID] = delivery.text
                 }
             case .resend(let messageID):
-                chats.recordResend(result, messageID: messageID, chatID: history.chatID, now: date)
+                chats.recordResend(result, messageID: messageID, chatID: history.chatID, now: date,
+                                   stoppedSettings: stoppedSettings)
             }
             refreshRows()
         }

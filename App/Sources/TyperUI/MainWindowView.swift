@@ -4,11 +4,18 @@ import AppKit
 import SwiftUI
 import TyperKit
 
+enum ChatDeletionAction: String {
+    case history = "Очистить историю"
+    case credentials = "Удалить учётные данные"
+    case chat = "Удалить RDP-сессию"
+}
+
 public struct MainWindowView: View {
     private struct ChatDeletion {
         let chatID: UUID
         let session: CredentialSession
         let credentialCount: Int
+        let action: ChatDeletionAction
     }
 
     @Bindable private var model: AppModel
@@ -54,28 +61,42 @@ public struct MainWindowView: View {
             Text("Текст длиннее \(Texts.characters(model.settings.confirmThreshold)). Курсор в окне сессии должен стоять там, куда набирать.")
         }
         .confirmationDialog(
-            "Удалить RDP-сессию «\(chatToDelete?.session.title ?? "")»?",
+            "\(chatToDelete?.action.rawValue ?? "") — «\(chatToDelete?.session.title ?? "")»?",
             isPresented: Binding(get: { chatToDelete != nil }, set: { if !$0 { chatToDelete = nil } }),
             presenting: chatToDelete
         ) { deletion in
-            Button("Удалить RDP-сессию", role: .destructive) {
-                model.deleteChat(
-                    deletion.chatID, expectedSession: deletion.session, expectedCredentialCount: deletion.credentialCount
-                )
+            Button(deletion.action.rawValue, role: .destructive) {
+                switch deletion.action {
+                case .history:
+                    model.clearHistory(deletion.chatID, expectedSession: deletion.session)
+                case .credentials:
+                    model.deleteCredentials(deletion.chatID, expectedSession: deletion.session,
+                                            expectedCount: deletion.credentialCount)
+                case .chat:
+                    model.deleteChat(
+                        deletion.chatID, expectedSession: deletion.session, expectedCredentialCount: deletion.credentialCount
+                    )
+                }
             }
             Button("Отмена", role: .cancel) {}
         } message: { deletion in
-            if deletion.credentialCount > 0 {
+            switch deletion.action {
+            case .history:
+                Text("Будут удалены все сообщения, включая закреплённые.")
+            case .credentials:
+                Text("Будут удалены все учётные данные этого заголовка (\(deletion.credentialCount)). Это затронет и одноимённые окна клиента.")
+            case .chat where deletion.credentialCount > 0:
                 Text("Будут удалены история сообщений и все учётные данные этого заголовка (\(deletion.credentialCount)). Это затронет и одноимённые окна клиента.")
-            } else {
+            case .chat:
                 Text("История сообщений будет удалена. Если окно RDP-клиента открыто, сессия снова появится в списке с пустой историей.")
             }
         }
     }
 
-    private func confirmDeletion(_ row: ChatRow) {
+    private func confirmDeletion(_ row: ChatRow, _ action: ChatDeletionAction) {
         let session = CredentialSession(row.chat)
-        chatToDelete = ChatDeletion(chatID: row.id, session: session, credentialCount: model.credentialCount(for: session))
+        chatToDelete = ChatDeletion(chatID: row.id, session: session, credentialCount: model.credentialCount(for: session),
+                                    action: action)
     }
 
     @ViewBuilder
@@ -104,7 +125,7 @@ struct Sidebar: View {
     @Bindable var model: AppModel
     @Binding var collapsed: Bool
     let width: Double
-    let onDelete: (ChatRow) -> Void
+    let onDelete: (ChatRow, ChatDeletionAction) -> Void
 
     static let collapsedWidth = 44.0
     static let widthRange = 190.0...400.0
@@ -192,34 +213,87 @@ private struct SidebarResizeHandle: View {
 // MARK: Список чатов
 
 struct ChatListView: View {
+    private enum SessionFilter: String, CaseIterable {
+        case all = "Все"
+        case open = "Открытые"
+        case closed = "Закрытые"
+
+        func includes(_ row: ChatRow) -> Bool {
+            switch self {
+            case .all: true
+            case .open: row.isActive
+            case .closed: !row.isActive
+            }
+        }
+    }
+
     @Bindable var model: AppModel
-    let onDelete: (ChatRow) -> Void
+    let onDelete: (ChatRow, ChatDeletionAction) -> Void
+    @AppStorage("sessionFilter") private var filter = SessionFilter.all
+
+    private var visibleRows: [ChatRow] { model.rows.filter(filter.includes) }
 
     var body: some View {
-        if model.rows.isEmpty {
-            ContentUnavailableView {
-                Label("Нет открытых сессий", systemImage: "display")
-            } description: {
-                Text("Подключитесь к компьютеру в \(clientNames) — окно сессии появится здесь.")
+        VStack(spacing: 0) {
+            Picker("Состояние сессий", selection: $filter) {
+                ForEach(SessionFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
-        } else {
-            List(selection: $model.selectedChatID) {
-                // Порядок задаёт хранилище: закреплённые сверху.
-                ForEach(model.rows) { item($0) }
-            }
-            .listStyle(.sidebar)
-            .scrollContentBackground(.hidden)
-            .contextMenu(forSelectionType: UUID.self) { ids in
-                if let id = ids.first, let row = model.row(id) {
-                    Button(row.chat.pinned ? "Открепить" : "Закрепить") {
-                        model.setPinned(!row.chat.pinned, chatID: id)
+            .pickerStyle(.segmented)
+            .controlSize(.small)
+            .labelsHidden()
+            .padding(8)
+
+            if visibleRows.isEmpty {
+                if filter == .closed {
+                    ContentUnavailableView("Нет закрытых сессий", systemImage: "display")
+                } else {
+                    ContentUnavailableView {
+                        Label("Нет открытых сессий", systemImage: "display")
+                    } description: {
+                        Text("Подключитесь к компьютеру в \(clientNames) — окно сессии появится здесь.")
                     }
-                    Divider()
-                    Button("Удалить RDP-сессию…", role: .destructive) { onDelete(row) }
                 }
-            } primaryAction: { ids in
-                if let id = ids.first { model.showSessionWindow(chatID: id) }
+                Spacer(minLength: 0)
+            } else {
+                List(selection: $model.selectedChatID) {
+                    ForEach(visibleRows) { item($0) }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .contextMenu(forSelectionType: UUID.self) { ids in
+                    if let id = ids.first, let row = model.row(id) {
+                        if !row.isActive {
+                            Button("Подключиться") { model.openSession(chatID: id) }
+                                .disabled(!model.canOpenSession(chatID: id))
+                            Divider()
+                        }
+                        Button(row.chat.pinned ? "Открепить" : "Закрепить") {
+                            model.setPinned(!row.chat.pinned, chatID: id)
+                        }
+                        Divider()
+                        Button("Очистить историю…", role: .destructive) { onDelete(row, .history) }
+                            .disabled(row.chat.messages.isEmpty || !model.canManageChatData)
+                        Button("Удалить учётные данные…", role: .destructive) { onDelete(row, .credentials) }
+                            .disabled(model.credentialCount(for: CredentialSession(row.chat)) == 0 || !model.canManageChatData)
+                        Divider()
+                        Button("Удалить RDP-сессию…", role: .destructive) { onDelete(row, .chat) }
+                            .disabled(!model.canManageChatData)
+                    }
+                } primaryAction: { ids in
+                    if let id = ids.first { model.openSession(chatID: id) }
+                }
             }
+        }
+        .onChange(of: visibleRows.map(\.id), initial: true) { reconcileSelection() }
+        .onChange(of: model.selectedChatID) { reconcileSelection() }
+        .onChange(of: filter) {
+            if model.selectedChatID == nil { model.selectedChatID = visibleRows.first?.id }
+        }
+    }
+
+    private func reconcileSelection() {
+        if let selected = model.selectedChatID, !visibleRows.contains(where: { $0.id == selected }) {
+            model.selectedChatID = visibleRows.first?.id
         }
     }
 
@@ -230,22 +304,30 @@ struct ChatListView: View {
 
     private func item(_ row: ChatRow) -> some View {
         ChatRowView(
-            row: row, clientName: model.clientName(for: row.chat.clientBundleID),
-            onPin: { model.setPinned(!row.chat.pinned, chatID: row.id) },
-            onDelete: { onDelete(row) }
+            model: model, row: row, clientName: model.clientName(for: row.chat.clientBundleID),
+            onPin: { model.setPinned(!row.chat.pinned, chatID: row.id) }
         )
     }
 }
 
 struct ChatRowView: View {
+    let model: AppModel
     let row: ChatRow
     let clientName: String
     let onPin: () -> Void
-    let onDelete: () -> Void
 
     var body: some View {
         let pinTitle = row.chat.pinned ? "Открепить" : "Закрепить"
         HStack(spacing: 4) {
+            if let access = model.credentials {
+                let session = CredentialSession(row.chat)
+                CredentialMenu(
+                    model: model, chatID: row.id, session: session,
+                    isUnlocked: access.isUnlocked, isAuthenticating: access.isAuthenticating
+                )
+                .frame(width: 27, height: 27)
+                .id(session)
+            }
             info
             Spacer(minLength: 0)
             ActionIcon(
@@ -256,8 +338,6 @@ struct ChatRowView: View {
             )
             .accessibilityLabel(pinTitle)
             .foregroundStyle(row.chat.pinned ? Color.accentColor : Color.secondary)
-            ActionIcon(symbol: "trash", help: "Удалить RDP-сессию…", size: 11, action: onDelete)
-                .accessibilityLabel("Удалить RDP-сессию")
         }
     }
 
@@ -267,7 +347,9 @@ struct ChatRowView: View {
                 .lineLimit(1)
             HStack(spacing: 4) {
                 Text(clientName)
-                if !row.isActive {
+                if model.isConnecting(row.id) {
+                    Text("· подключение…")
+                } else if !row.isActive {
                     Text("· окно закрыто")
                 } else if row.needsVisit {
                     Text("· двойной клик для перехода")

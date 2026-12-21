@@ -41,7 +41,7 @@ public struct Credential: Codable, Hashable, Identifiable, Sendable {
 
     public var typingSteps: [TypingStep] {
         var steps = typesLogin ? login.map { TypingStep.text(String($0)) } : []
-        if let step = afterLogin.step { steps.append(step) }
+        if typesLogin, let step = afterLogin.step { steps.append(step) }
         steps.append(contentsOf: password.map { .text(String($0)) })
         if let step = afterPassword.step { steps.append(step) }
         steps.append(.returnKey(shift: false))

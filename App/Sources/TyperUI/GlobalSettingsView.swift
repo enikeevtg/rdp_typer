@@ -58,6 +58,7 @@ public struct GlobalSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 560, idealWidth: 600, minHeight: 520, idealHeight: 680)
+        .background(SettingsInitialFocus())
         .onChange(of: edited) { applyChanges(includingClients: clientField == nil) }
         .onChange(of: clientField) { previous, _ in
             if previous != nil { applyChanges(includingClients: true) }

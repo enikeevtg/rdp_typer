@@ -5,6 +5,89 @@ import Testing
 
 @MainActor
 struct PersistenceTests {
+    @Test func legacyWindowsAppFileUsesSavedDeviceByDefaultAndExplicitFileRemainsAvailable() throws {
+        let url = tempFile()
+        let old = Chat(clientBundleID: RDPClient.windowsApp.bundleID, title: "Сервер", settings: ChatSettings(),
+                       lastSeenAt: t(), connectionFilePath: "/tmp/server.rdp")
+        try JSONFile.write([old], to: url)
+        let store = ChatStore(fileURL: url)
+        let chat = try #require(store.chats.first)
+        #expect(chat.effectiveConnectionMethod == .savedDevice)
+        #expect(chat.effectiveConnectionDeviceName == "Сервер")
+        #expect(chat.connectionFilePath == "/tmp/server.rdp")
+        #expect(store.updateConnectionMethod(.file, deviceName: nil, chatID: old.id))
+        #expect(ChatStore(fileURL: url).chats.first?.effectiveConnectionMethod == .file)
+    }
+
+    @Test func savedDeviceBindingRetainsEmptyChatAndDoesNotPassToNewChat() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        let client = RDPClient.windowsApp.bundleID
+        store.sync(sessions: [session("A", 1, client: client)], settings: defaults, now: t())
+        let id = try #require(store.rows.first?.id)
+        #expect(store.updateConnectionMethod(.savedDevice, deviceName: "Custom PC", chatID: id))
+        let reloaded = ChatStore(fileURL: url)
+        reloaded.sync(sessions: [session("B", 2, client: client)], settings: defaults, now: t(day(31)))
+        let saved = try #require(reloaded.rows.first { $0.id == id })
+        #expect(saved.chat.effectiveConnectionDeviceName == "Custom PC")
+        #expect(!saved.isActive)
+        #expect(saved.chat.connectionFilePath == nil)
+        #expect(reloaded.rows.first { $0.chat.title == "B" }?.chat.connectionDeviceName == nil)
+    }
+
+    @Test func connectionFileRetainsClosedChatAndIsNotInherited() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t())
+        let id = try #require(store.rows.first?.id)
+        #expect(store.updateConnectionFile("/tmp/Сервер.rdp", chatID: id))
+        store.append(message(), to: id, limit: 3, now: t())
+        let restored = ChatStore(fileURL: url)
+        restored.sync(sessions: [session("B", 2)], settings: defaults, now: t(day(31)))
+        let saved = try #require(restored.rows.first { $0.id == id })
+        #expect(saved.chat.connectionFilePath == "/tmp/Сервер.rdp")
+        #expect(saved.chat.messages.isEmpty)
+        #expect(!saved.isActive)
+        #expect(restored.rows.first { $0.chat.title == "B" }?.chat.connectionFilePath == nil)
+        #expect(restored.updateConnectionFile(nil, chatID: id))
+        restored.sync(sessions: [], settings: defaults, now: t(day(32)))
+        #expect(restored.rows.isEmpty)
+    }
+
+    @Test func launchPrefersBoundChatWhenOneMatchingWindowAppears() throws {
+        let store = ChatStore(fileURL: nil)
+        store.sync(sessions: [session("A", 1), session("A", 2)], settings: defaults, now: t())
+        let first = try #require(store.row(for: session("A", 1))?.id)
+        let second = try #require(store.row(for: session("A", 2))?.id)
+        store.updateConnectionFile("/tmp/first.rdp", chatID: first)
+        store.updateConnectionFile("/tmp/second.rdp", chatID: second)
+        store.sync(sessions: [], settings: defaults, now: t(1))
+        store.sync(sessions: [session("A", 3)], settings: defaults, now: t(2), retaining: [], preferring: [second])
+        #expect(store.row(for: session("A", 3))?.id == second)
+        #expect(store.rows.first { $0.id == first }?.isActive == false)
+    }
+
+    @Test func clearedHistoryRetainsChatAndStoppedSettingsSurviveReload() throws {
+        let url = tempFile()
+        let store = ChatStore(fileURL: url)
+        store.sync(sessions: [session("A", 1)], settings: defaults, now: t())
+        let id = try #require(store.rows.first?.id)
+        let original = message("  abc", at: t(1))
+        store.append(original, to: id, limit: 3, now: t(1))
+        let usedSettings = ChatSettings(stripIndent: true)
+        store.recordResend(.stopped(typed: 1, reason: "стоп"), messageID: original.id,
+                           chatID: id, now: t(2), stoppedSettings: usedSettings)
+        let restored = ChatStore(fileURL: url)
+        #expect(restored.chats.first?.messages.first?.remainingText(settings: ChatSettings()) == "bc")
+        #expect(restored.chats.first?.messages.first?.stoppedSettings == usedSettings)
+        #expect(restored.clearHistory(id))
+        let cleared = ChatStore(fileURL: url)
+        cleared.sync(sessions: [], settings: defaults, now: t(3))
+        #expect(cleared.rows.first?.id == id)
+        #expect(cleared.rows.first?.chat.messages.isEmpty == true)
+        #expect(cleared.rows.first?.chat.lastSentAt == nil)
+    }
+
     @Test func chatsSurviveReload() throws {
         let url = tempFile()
         let first = ChatStore(fileURL: url)

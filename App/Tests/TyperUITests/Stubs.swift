@@ -26,6 +26,9 @@ final class StubWindows: WindowService {
     private(set) var raised: [TyperKit.WindowRef] = []
     private(set) var titleRequests: [SessionWindow] = []
     var finishTitleLookup: ((Result<TyperKit.WindowRef, WindowLookupError>) -> Void)?
+    private(set) var launchedConnections: [(URL, String)] = []
+    private(set) var launchedDevices: [String] = []
+    var finishConnectionLaunch: ((Result<Void, Error>) -> Void)?
 
     func configure(clients: [RDPClient]) { configured.append(clients) }
     func frontmostSession() -> SessionWindow? { frontmost }
@@ -39,6 +42,16 @@ final class StubWindows: WindowService {
                      completion: @escaping (Result<TyperKit.WindowRef, WindowLookupError>) -> Void) {
         titleRequests.append(SessionWindow(clientBundleID: clientBundleID, title: title, window: nil))
         finishTitleLookup = completion
+    }
+
+    func launchConnection(file: URL, clientBundleID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        launchedConnections.append((file, clientBundleID))
+        finishConnectionLaunch = completion
+    }
+
+    func launchSavedDevice(named name: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        launchedDevices.append(name)
+        finishConnectionLaunch = completion
     }
 
     /// Меняет список сессий и извещает, как настоящая служба.

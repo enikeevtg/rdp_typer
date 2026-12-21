@@ -7,7 +7,8 @@ import SwiftUI
 
 struct InputTextView: NSViewRepresentable {
     @Binding var text: String
-    let onSubmit: () -> Void
+    var autosizes = true
+    var onSubmit: (() -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -65,6 +66,26 @@ struct InputTextView: NSViewRepresentable {
         context.coordinator.isUpdating = false
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard autosizes, let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return CGSize(width: width, height: Self.preferredHeight(text: text, width: width))
+    }
+
+    static func preferredHeight(text: String, width: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let layout = NSLayoutManager()
+        let lineHeight = ceil(layout.defaultLineHeight(for: font))
+        let maxHeight = 8 * lineHeight
+        let container = NSTextContainer(size: CGSize(width: width, height: maxHeight))
+        let measuredText = text.last?.isNewline == true ? text + " " : text
+        let storage = NSTextStorage(string: measuredText, attributes: [.font: font])
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        layout.ensureLayout(for: container)
+        let height = max(2 * lineHeight, min(maxHeight, ceil(layout.usedRect(for: container).height)))
+        return height + 2 * Self.verticalInset
+    }
+
     /// Отступ текста от верха поля — для подсказки поверх пустого поля.
     static let verticalInset: CGFloat = 4
 
@@ -82,10 +103,10 @@ struct InputTextView: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            guard selector == #selector(NSResponder.insertNewline(_:)), let onSubmit = parent.onSubmit else { return false }
             // ⇧Enter — обычный перевод строки.
             if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return false }
-            parent.onSubmit()
+            onSubmit()
             return true
         }
     }

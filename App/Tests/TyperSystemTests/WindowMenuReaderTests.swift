@@ -5,6 +5,23 @@ import TyperKit
 @testable import TyperSystem
 
 struct WindowMenuReaderTests {
+    @Test func savedDeviceSelectionRequiresExactUniqueEnabledName() throws {
+        let target = AXUIElementCreateApplication(42)
+        let other = AXUIElementCreateApplication(43)
+        let items: [WindowsAppDeviceReader.Item] = [
+            .init(name: "Server 2", element: other, enabled: true),
+            .init(name: "Server", element: target, enabled: true)
+        ]
+        let selection = try WindowsAppDeviceReader.uniqueDevice(named: "Server", in: items)
+        let found = try #require(selection)
+        #expect(CFEqual(found, target))
+        #expect(try WindowsAppDeviceReader.uniqueDevice(named: "Serv", in: items) == nil)
+        #expect(try WindowsAppDeviceReader.uniqueDevice(named: "Server", in: [.init(name: "Server", element: target, enabled: false)]) == nil)
+        #expect(throws: SavedDeviceError.self) {
+            try WindowsAppDeviceReader.uniqueDevice(named: "Server", in: items + [.init(name: "Server", element: other, enabled: false)])
+        }
+    }
+
     private func items(_ titles: [String]) -> [WindowMenuReader.Item] {
         titles.map { .init(title: $0, enabled: true, element: AXUIElementCreateSystemWide()) }
     }

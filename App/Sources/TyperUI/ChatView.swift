@@ -64,11 +64,15 @@ struct ChatHeader: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 4) {
-                ActionIcon(symbol: "macwindow", help: "Показать окно сессии", size: 15) {
-                    model.showSessionWindow(chatID: row.id)
+                ActionIcon(
+                    symbol: row.isActive ? "macwindow" : "play.fill",
+                    help: row.isActive ? "Показать окно сессии" : "Подключиться к сессии",
+                    size: 15
+                ) {
+                    model.openSession(chatID: row.id)
                 }
-                .accessibilityLabel("Показать окно сессии")
-                .disabled(!model.canShowSessionWindow(chatID: row.id))
+                .accessibilityLabel(row.isActive ? "Показать окно сессии" : "Подключиться к сессии")
+                .disabled(!model.canOpenSession(chatID: row.id))
 
                 if let access = model.credentials {
                     let session = CredentialSession(row.chat)
@@ -91,6 +95,7 @@ struct ChatHeader: View {
     }
 
     private var status: (text: String, color: Color) {
+        if model.isConnecting(row.id) { return ("подключение…", .orange) }
         if !row.isActive { return ("окно закрыто", .gray) }
         if row.needsVisit { return ("окно найдено по заголовку", .orange) }
         return ("окно открыто", .green)
@@ -102,6 +107,8 @@ struct ChatHeader: View {
 struct HistoryView: View {
     let model: AppModel
     let row: ChatRow
+    @State private var review: ResumeReview?
+    @State private var confirmedResume: (ResumeReview, String)?
 
     var body: some View {
         let messages = row.chat.messages
@@ -152,6 +159,12 @@ struct HistoryView: View {
                     .onChange(of: messages.last?.id) { scrollToLast(proxy) }
                 }
             }
+            .sheet(item: $review, onDismiss: resumeAfterReview) { review in
+                ResumeReviewSheet(model: model, review: review) { text in
+                    confirmedResume = (review, text)
+                    self.review = nil
+                }
+            }
         }
     }
 
@@ -160,6 +173,7 @@ struct HistoryView: View {
             message: message,
             canResend: model.canSend(chatID: row.id),
             onResend: { model.resend(messageID: message.id, chatID: row.id) },
+            onResume: { review = model.resumeReview(messageID: message.id, chatID: row.id) },
             onInsert: { model.insertIntoField(messageID: message.id, chatID: row.id) },
             onCopy: { model.copy(messageID: message.id, chatID: row.id) },
             onTogglePin: { model.setMessagePinned(!message.isPinned, messageID: message.id, chatID: row.id) },
@@ -167,9 +181,68 @@ struct HistoryView: View {
         )
     }
 
+    private func resumeAfterReview() {
+        guard let (review, text) = confirmedResume else { return }
+        confirmedResume = nil
+        model.resume(review, text: text)
+    }
+
     private func scrollToLast(_ proxy: ScrollViewProxy) {
         guard let last = row.chat.messages.last?.id else { return }
         proxy.scrollTo(last, anchor: .bottom)
+    }
+}
+
+private struct ResumeReviewSheet: View {
+    let model: AppModel
+    let review: ResumeReview
+    let onConfirm: (String) -> Void
+    @State private var text: String
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: AppModel, review: ResumeReview, onConfirm: @escaping (String) -> Void) {
+        self.model = model
+        self.review = review
+        self.onConfirm = onConfirm
+        _text = State(initialValue: review.text)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Продолжить набор — \(review.session.title)")
+                .font(.headline)
+            if case .stopped(let typed, _) = review.message.result {
+                Text("Набрано \(Texts.number(typed)) из \(Texts.number(review.message.stoppedLength))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Text("Проверьте набранный текст в окне сессии, установите курсор в нужное место и при необходимости исправьте остаток ниже.")
+                .fixedSize(horizontal: false, vertical: true)
+            if review.message.stoppedSettings == nil {
+                Label("Настройки прошлого набора неизвестны. Сверьте остаток или введите его вручную.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Показать окно сессии") { model.showSessionWindow(chatID: review.chatID) }
+                .disabled(!model.canShowSessionWindow(chatID: review.chatID))
+            InputTextView(text: $text, autosizes: false)
+                .frame(height: 180)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.quaternary) }
+                .accessibilityLabel("Оставшийся текст")
+            Text("\(Texts.characters(text.count)) · ~\(Texts.duration(TypingSteps.estimatedSeconds(characters: text.count, settings: review.settings)))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("Отмена", role: .cancel) { dismiss() }
+                Button("Продолжить набор") { onConfirm(text) }
+                    .disabled(text.isEmpty || !model.canSend(chatID: review.chatID))
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
     }
 }
 
@@ -268,6 +341,7 @@ struct MessageBubble: View {
     let message: Message
     let canResend: Bool
     let onResend: () -> Void
+    let onResume: () -> Void
     let onInsert: () -> Void
     let onCopy: () -> Void
     let onTogglePin: () -> Void
@@ -278,6 +352,10 @@ struct MessageBubble: View {
     /// Длинное сообщение свёрнуто до нескольких строк.
     private static let collapsedLines = 10
     private var pinTitle: String { message.isPinned ? "Открепить сообщение" : "Закрепить сообщение" }
+    private var canResume: Bool {
+        if case .stopped = message.result { return message.canReuseText }
+        return false
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -293,6 +371,10 @@ struct MessageBubble: View {
         }
         .contextMenu {
             if message.canReuseText {
+                if canResume {
+                    Button("Продолжить набор…", action: onResume)
+                        .disabled(!canResend)
+                }
                 Button("Отправить ещё раз", action: onResend)
                     .disabled(!canResend)
                 Button("Скопировать", action: copy)
@@ -312,6 +394,10 @@ struct MessageBubble: View {
     private var actions: some View {
         HStack(spacing: 0) {
             if message.canReuseText {
+                if canResume {
+                    ActionIcon(symbol: "play.fill", help: "Продолжить набор…", action: onResume)
+                        .disabled(!canResend)
+                }
                 ActionIcon(symbol: "arrow.clockwise", help: "Отправить ещё раз", action: onResend)
                     .disabled(!canResend)
                 ActionIcon(symbol: copied ? "checkmark" : "doc.on.doc", help: "Скопировать", action: copy)
@@ -398,7 +484,7 @@ struct MessageBubble: View {
                 EmptyView()
             case .stopped(let typed, let reason):
                 Label(
-                    "Остановлен: \(Texts.number(typed)) из \(Texts.number(message.length))"
+                    "Остановлен: \(Texts.number(typed)) из \(Texts.number(message.stoppedLength))"
                         + (reason.isEmpty ? "" : ", \(reason)"),
                     systemImage: "stop.circle"
                 )
@@ -437,7 +523,6 @@ struct ActionIcon: View {
 struct InputBar: View {
     let model: AppModel
     let row: ChatRow
-    @State private var inputSource = InputSourceMonitor()
 
     var body: some View {
         let chatID = row.id
@@ -445,7 +530,7 @@ struct InputBar: View {
             get: { model.draft(for: chatID) },
             set: { model.setDraft($0, for: chatID) }
         )
-        let hidden = model.isSecretLocked(chatID)
+        let indentEnabled = !row.chat.settings.stripIndent
         let blockReason = model.sendBlockReason(chatID: chatID)
         let isEmpty = draft.wrappedValue.isEmpty
 
@@ -461,25 +546,20 @@ struct InputBar: View {
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(height: 80)
-
-                Button(inputSource.label) { inputSource.selectNext() }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.secondary)
-                    .frame(height: 30)
-                    .help("Раскладка Mac — нажмите, чтобы переключить")
+                .layoutPriority(1)
 
                 ActionIcon(
-                    symbol: hidden ? "eye.slash" : "eye",
-                    help: hidden
-                        ? "Следующая отправка — без сохранения в историю"
-                        : "Отправить без сохранения в историю",
+                    symbol: "increase.indent",
+                    help: indentEnabled ? "Начальные отступы включены — отключить" : "Начальные отступы отключены — включить",
                     size: 15
                 ) {
-                    model.setSecretLock(!hidden, for: chatID)
+                    guard var settings = model.row(chatID)?.chat.settings else { return }
+                    settings.stripIndent.toggle()
+                    model.updateChatSettings(settings, chatID: chatID)
                 }
-                .foregroundStyle(hidden ? Color.accentColor : Color.secondary)
+                .foregroundStyle(indentEnabled ? Color.accentColor : Color.secondary)
+                .accessibilityLabel("Ввод начальных отступов")
+                .accessibilityValue(indentEnabled ? "Включён" : "Выключен")
                 .frame(height: 30)
 
                 SendButton {
@@ -496,8 +576,6 @@ struct InputBar: View {
             HStack {
                 if let blockReason {
                     Label(blockReason, systemImage: "info.circle")
-                } else if hidden {
-                    Label("Следующая отправка не сохранится в истории", systemImage: "eye.slash")
                 } else {
                     Text("Enter — набрать, ⇧Enter — новая строка, ⌥⌘Enter — без сохранения")
                 }

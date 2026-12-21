@@ -83,6 +83,14 @@ enum WindowMenuReader {
         return item
     }
 
+    static func uniqueServiceItem(titled titles: Set<String>, in menu: AXUIElement) throws -> Item {
+        guard let items = items(in: menu) else { throw WindowLookupError.unavailable }
+        let matches = items.filter { titles.contains($0.title) }
+        guard matches.count <= 1 else { throw WindowLookupError.ambiguous }
+        guard let item = matches.first else { throw WindowLookupError.unavailable }
+        return item
+    }
+
     /// Меню задаёт число окон с таким заголовком. Если запомненных окон
     /// больше, берём последние найденные: старые ссылки могут пережить
     /// переподключение до следующей проверки Accessibility.
@@ -119,6 +127,7 @@ public final class AXWindowService: WindowService {
 
     private var clients: [RDPClient] = []
     private var known: [Known] = []
+    private var connectionCenters: [pid_t: AXUIElement] = [:]
     /// Заголовки сессий из меню «Окно» по процессу клиента; нет ключа — меню
     /// не прочиталось.
     private var menus: [pid_t: [String]] = [:]
@@ -171,6 +180,7 @@ public final class AXWindowService: WindowService {
               let client = client(of: app),
               let focused: AXUIElement = AX.attribute(AX.application(app.processIdentifier), kAXFocusedWindowAttribute)
         else { return nil }
+        guard !isConnectionCenter(focused, pid: app.processIdentifier, client: client) else { return nil }
         let index = remember(focused, pid: app.processIdentifier, client: client).index
         let window = known[index]
         recompute()
@@ -188,6 +198,135 @@ public final class AXWindowService: WindowService {
               isFocused(target.element, in: app)
         else { return false }
         return AX.attribute(target.element, kAXTitleAttribute) == session.title
+    }
+
+    public func launchConnection(file: URL, clientBundleID: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard file.isFileURL, file.pathExtension.lowercased() == "rdp",
+              let values = try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .isReadableKey]),
+              values.isRegularFile == true, values.isReadable == true else {
+            completion(.failure(ConnectionLaunchError.unavailableFile))
+            return
+        }
+        guard let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: clientBundleID) else {
+            completion(.failure(ConnectionLaunchError.unavailableClient))
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open([file], withApplicationAt: application, configuration: configuration) { app, error in
+            DispatchQueue.main.async {
+                if let error {
+                    completion(.failure(error))
+                } else if app != nil {
+                    completion(.success(()))
+                } else {
+                    completion(.failure(ConnectionLaunchError.launchFailed))
+                }
+            }
+        }
+    }
+
+    public func launchSavedDevice(named name: String, completion: @escaping (Result<Void, Error>) -> Void) {
+        Task { @MainActor in
+            do {
+                let app = try await windowsApp()
+                do { try await activateForWindowSelection(app) }
+                catch { throw SavedDeviceError.activationFailed }
+                let application = AX.application(app.processIdentifier)
+                var center: AXUIElement?
+                guard try await waitUntil(timeout: .seconds(5), {
+                    guard app.isActive else { return false }
+                    if let focused: AXUIElement = AX.attribute(application, kAXFocusedWindowAttribute),
+                       WindowsAppDeviceReader.isConnectionCenter(focused) {
+                        center = focused
+                        return true
+                    }
+                    let visible: [AXUIElement] = AX.attribute(application, kAXWindowsAttribute) ?? []
+                    let centers = visible.filter(WindowsAppDeviceReader.isConnectionCenter)
+                    guard centers.count <= 1 else { throw SavedDeviceError.centerUnavailable }
+                    if let visibleCenter = centers.first {
+                        if AX.attribute(visibleCenter, kAXMinimizedAttribute) == true {
+                            AXUIElementSetAttributeValue(visibleCenter, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                        }
+                        AXUIElementSetAttributeValue(visibleCenter, kAXMainAttribute as CFString, kCFBooleanTrue)
+                        AXUIElementPerformAction(visibleCenter, kAXRaiseAction as CFString)
+                        center = visibleCenter
+                        return true
+                    }
+                    guard let menu = WindowMenuReader.windowMenu(pid: app.processIdentifier) else { return false }
+                    do {
+                        return try WindowMenuReader.uniqueServiceItem(titled: WindowsAppDeviceReader.centerMenuTitles, in: menu.menu).enabled
+                    } catch WindowLookupError.unavailable { return false }
+                }) else { throw SavedDeviceError.centerUnavailable }
+                if center == nil {
+                    for _ in 0..<2 {
+                        if let selected = try await pickWindow(
+                            app: app,
+                            itemInMenu: { try WindowMenuReader.uniqueServiceItem(titled: WindowsAppDeviceReader.centerMenuTitles, in: $0) },
+                            matchesWindow: WindowsAppDeviceReader.isConnectionCenter,
+                            focusTimeout: .seconds(5)
+                        ) {
+                            center = selected
+                            break
+                        }
+                    }
+                }
+                guard let center, await waitUntil({ isFocused(center, in: app) }) else { throw SavedDeviceError.centerUnavailable }
+                connectionCenters[app.processIdentifier] = center
+                known.removeAll { CFEqual($0.element, center) }
+                recompute()
+                var devicesTab: AXUIElement?
+                guard try await waitUntil(timeout: .seconds(3), {
+                    guard isFocused(center, in: app) else { return false }
+                    devicesTab = try WindowsAppDeviceReader.devicesTab(in: center)
+                    return devicesTab != nil
+                }), let devicesTab else { throw SavedDeviceError.devicesUnavailable }
+                try WindowsAppDeviceReader.selectDevicesTab(devicesTab)
+                var device: AXUIElement?
+                guard try await waitUntil(timeout: .seconds(3), {
+                    guard isFocused(center, in: app) else { return false }
+                    guard let currentTab = try WindowsAppDeviceReader.devicesTab(in: center),
+                          WindowsAppDeviceReader.isDevicesTabSelected(currentTab) != false else { return false }
+                    device = try WindowsAppDeviceReader.device(named: name, in: center, excluding: currentTab)
+                    return device != nil
+                }), let device else { throw SavedDeviceError.deviceUnavailable(name) }
+                guard isFocused(center, in: app) else { throw WindowLookupError.focusFailed }
+                let result = AXUIElementPerformAction(device, kAXPressAction as CFString)
+                guard result == .success || result == .cannotComplete else { throw SavedDeviceError.deviceUnavailable(name) }
+                completion(.success(()))
+            } catch WindowLookupError.focusFailed {
+                completion(.failure(SavedDeviceError.focusFailed))
+            } catch is WindowLookupError {
+                completion(.failure(SavedDeviceError.centerUnavailable))
+            } catch {
+                completion(.failure(error))
+            }
+        }
+    }
+
+    private func windowsApp() async throws -> NSRunningApplication {
+        let bundleID = RDPClient.windowsApp.bundleID
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        guard running.count <= 1 else { throw WindowLookupError.ambiguous }
+        if let app = running.first { return app }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            throw ConnectionLaunchError.unavailableClient
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        return try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+    }
+
+    private enum ConnectionLaunchError: LocalizedError {
+        case unavailableFile, unavailableClient, launchFailed
+
+        var errorDescription: String? {
+            switch self {
+            case .unavailableFile: "Файл .rdp недоступен. Выберите его заново в настройках сессии."
+            case .unavailableClient: "RDP-клиент не найден на Mac."
+            case .launchFailed: "Не удалось открыть файл подключения."
+            }
+        }
     }
 
     public func raiseWindow(titled title: String, clientBundleID: String,
@@ -233,22 +372,8 @@ public final class AXWindowService: WindowService {
     }
 
     private func selectWindowFromMenu(titled title: String, client: RDPClient, app: NSRunningApplication) async throws -> TyperKit.WindowRef {
+        try await activateForWindowSelection(app)
         let pid = app.processIdentifier
-        let spaceBeforeActivation = activeSpaceRevision
-        let clientWasOnscreen = Self.hasOnscreenWindow(pid: pid)
-        NSApp.yieldActivation(to: app)
-        app.activate()
-        guard await waitUntil({ app.isActive }) else { throw WindowLookupError.focusFailed }
-        // Клиент может стать активным ещё до смены рабочего стола. В таком
-        // случае меню, открытое сразу после активации, может исчезнуть.
-        if !clientWasOnscreen {
-            _ = await waitUntil(timeout: .seconds(1)) {
-                activeSpaceRevision != spaceBeforeActivation || !app.isActive
-            }
-        }
-        // Переход на другой стол происходит не при каждой активации.
-        // По таймауту всё равно проверяем видимость пункта перед нажатием.
-        guard app.isActive, !Task.isCancelled else { throw WindowLookupError.focusFailed }
         let application = AX.application(pid)
         let previous: AXUIElement? = AX.attribute(application, kAXFocusedWindowAttribute)
         let previousTitle: String? = previous.flatMap { AX.attribute($0, kAXTitleAttribute) }
@@ -272,16 +397,44 @@ public final class AXWindowService: WindowService {
         return ref
     }
 
+    private func activateForWindowSelection(_ app: NSRunningApplication) async throws {
+        if app.isActive { return }
+        let spaceBeforeActivation = activeSpaceRevision
+        let clientWasOnscreen = Self.hasOnscreenWindow(pid: app.processIdentifier)
+        NSApp.yieldActivation(to: app)
+        app.activate()
+        guard await waitUntil({ app.isActive }) else { throw WindowLookupError.focusFailed }
+        // Клиент может стать активным ещё до смены рабочего стола. В таком
+        // случае меню, открытое сразу после активации, может исчезнуть.
+        if !clientWasOnscreen {
+            _ = await waitUntil(timeout: .seconds(1)) {
+                activeSpaceRevision != spaceBeforeActivation || !app.isActive
+            }
+        }
+        // Переход на другой стол происходит не при каждой активации.
+        // По таймауту всё равно проверяем видимость пункта перед нажатием.
+        guard app.isActive, !Task.isCancelled else { throw WindowLookupError.focusFailed }
+    }
+
     /// nil — меню не показало доступный пункт. После нажатия пункта повторять
     /// выбор нельзя: ждём закрытия меню и запоминаем конкретное окно.
     private func pickWindow(titled title: String, client: RDPClient, app: NSRunningApplication) async throws -> AXUIElement? {
+        let application = AX.application(app.processIdentifier)
+        let windows: [AXUIElement] = AX.attribute(application, kAXWindowsAttribute) ?? []
+        let titles: [String] = windows.compactMap { AX.attribute($0, kAXTitleAttribute) }
+        return try await pickWindow(app: app,
+            itemInMenu: { try WindowMenuReader.uniqueItem(titled: title, in: $0, client: client, knownTitles: titles) },
+            matchesWindow: { AX.attribute($0, kAXTitleAttribute) == title }
+        )
+    }
+
+    private func pickWindow(app: NSRunningApplication, itemInMenu: (AXUIElement) throws -> WindowMenuReader.Item,
+                            matchesWindow: (AXUIElement) -> Bool, focusTimeout: Duration = .seconds(2)) async throws -> AXUIElement? {
         guard app.isActive else { throw WindowLookupError.focusFailed }
         let pid = app.processIdentifier
         let application = AX.application(pid)
         guard let menu = WindowMenuReader.windowMenu(pid: pid) else { throw WindowLookupError.unavailable }
-        let windows: [AXUIElement] = AX.attribute(application, kAXWindowsAttribute) ?? []
-        let titles: [String] = windows.compactMap { AX.attribute($0, kAXTitleAttribute) }
-        _ = try WindowMenuReader.uniqueItem(titled: title, in: menu.menu, client: client, knownTitles: titles)
+        _ = try itemInMenu(menu.menu)
         // AXPress верхнего пункта может ждать окончания отслеживания меню
         // до таймаута. Проверяем само открытое меню после возврата из AX.
         let opened = await Task.detached {
@@ -300,7 +453,7 @@ public final class AXWindowService: WindowService {
             openMenu = current.menu
             let item: WindowMenuReader.Item
             do {
-                item = try WindowMenuReader.uniqueItem(titled: title, in: openMenu, client: client, knownTitles: titles)
+                item = try itemInMenu(openMenu)
             } catch WindowLookupError.unavailable {
                 return false
             }
@@ -311,10 +464,10 @@ public final class AXWindowService: WindowService {
         let picked = AXUIElementPerformAction(target, kAXPressAction as CFString)
         guard picked == .success || picked == .cannotComplete else { throw WindowLookupError.focusFailed }
         var targetWindow: AXUIElement?
-        guard try await waitUntil({
+        guard try await waitUntil(timeout: focusTimeout, {
             guard app.isActive else { throw WindowLookupError.focusFailed }
             if targetWindow == nil, let focused: AXUIElement = AX.attribute(application, kAXFocusedWindowAttribute),
-               AX.attribute(focused, kAXTitleAttribute) == title {
+               matchesWindow(focused) {
                 targetWindow = focused
             }
             didDismiss = !Self.isVisibleMenuItem(target) && AX.attribute(menu.button, kAXSelectedAttribute) != true
@@ -424,6 +577,7 @@ public final class AXWindowService: WindowService {
         case NSWorkspace.didTerminateApplicationNotification:
             known.removeAll { $0.pid == app.processIdentifier }
             menus[app.processIdentifier] = nil
+            connectionCenters[app.processIdentifier] = nil
             recompute()
         case NSWorkspace.didActivateApplicationNotification:
             rememberFrontmost()
@@ -444,9 +598,20 @@ public final class AXWindowService: WindowService {
             windows.append(focused)
         }
         for window in windows {
+            guard !isConnectionCenter(window, pid: pid, client: client) else { continue }
             remember(window, pid: pid, client: client)
         }
         recompute()
+    }
+
+    private func isConnectionCenter(_ element: AXUIElement, pid: pid_t, client: RDPClient) -> Bool {
+        guard client.bundleID == RDPClient.windowsApp.bundleID else { return false }
+        if let center = connectionCenters[pid], CFEqual(center, element) { return true }
+        if known.contains(where: { CFEqual($0.element, element) }) { return false }
+        guard WindowsAppDeviceReader.isConnectionCenter(element) else { return false }
+        connectionCenters[pid] = element
+        known.removeAll { CFEqual($0.element, element) }
+        return true
     }
 
     /// Находит окно среди запомненных (сравнение ссылок — `CFEqual`) или

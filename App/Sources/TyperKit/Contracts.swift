@@ -58,24 +58,32 @@ public protocol ChatStoring: AnyObject {
     var rows: [ChatRow] { get }
     /// Сводит чаты с открытыми окнами: находит или создаёт чаты, обновляет
     /// заголовки, удаляет пустые неактивные и старые неактивные с историей.
-    func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>)
+    func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>,
+              preferring: Set<UUID>)
     /// Чат открытого окна (для сочетания).
     func row(for session: SessionWindow) -> ChatRow?
     /// Добавляет сообщение и оставляет до `limit` последних незакреплённых сообщений.
     @discardableResult func append(_ message: Message, to chatID: UUID, limit: Int, now: Date) -> Bool
     /// Обновляет результат повторной отправки существующего сообщения.
-    func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date)
+    func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date, stoppedSettings: ChatSettings?)
     /// Закрепляет сообщение. При снятии закрепления снова применяется лимит.
     func setMessagePinnedAt(_ date: Date?, messageID: UUID, chatID: UUID, limit: Int)
     func deleteMessage(_ messageID: UUID, in chatID: UUID)
+    @discardableResult func clearHistory(_ chatID: UUID) -> Bool
     @discardableResult func deleteChat(_ chatID: UUID) -> Bool
     func setPinned(_ pinned: Bool, chatID: UUID)
     func updateSettings(_ settings: ChatSettings, chatID: UUID)
+    @discardableResult func updateConnectionFile(_ path: String?, chatID: UUID) -> Bool
+    @discardableResult func updateConnectionMethod(_ method: ConnectionMethod, deviceName: String?, chatID: UUID) -> Bool
 }
 
 extension ChatStoring {
-    public func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date) {
-        sync(sessions: sessions, settings: settings, now: now, retaining: [])
+    public func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date) {
+        recordResend(result, messageID: messageID, chatID: chatID, now: now, stoppedSettings: nil)
+    }
+
+    public func sync(sessions: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession> = []) {
+        sync(sessions: sessions, settings: settings, now: now, retaining: retaining, preferring: [])
     }
 }
 
@@ -103,6 +111,10 @@ public protocol WindowService: AnyObject {
     /// Находит ещё не запомненное окно и проверяет фокус после перехода.
     func raiseWindow(titled title: String, clientBundleID: String,
                      completion: @escaping (Result<WindowRef, WindowLookupError>) -> Void)
+    /// Передаёт файл подключения установленному RDP-клиенту.
+    func launchConnection(file: URL, clientBundleID: String, completion: @escaping (Result<Void, Error>) -> Void)
+    /// Открывает сохранённое устройство Windows App с его настройками и учётными данными.
+    func launchSavedDevice(named name: String, completion: @escaping (Result<Void, Error>) -> Void)
 }
 
 extension WindowService {

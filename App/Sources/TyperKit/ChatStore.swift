@@ -74,7 +74,8 @@ public final class ChatStore: ChatStoring {
     // MARK: Сведение с окнами
 
     public func sync(
-        sessions open: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>
+        sessions open: [SessionWindow], settings: GlobalSettings, now: Date, retaining: Set<CredentialSession>,
+        preferring: Set<UUID>
     ) {
         let before = chats
         // Настройки новых чатов берутся по состоянию до этого sync: после него
@@ -94,12 +95,21 @@ public final class ChatStore: ChatStoring {
         }
 
         // 2. Тот же клиент и заголовок, чат ещё не занят другой открытой сессией.
+        // При запуске файла предпочитаем выбранный чат, если новое окно одно.
+        let unmatchedCounts: [CredentialSession: Int] = preferring.isEmpty ? [:] :
+            Dictionary(grouping: open.enumerated().filter { !matched.contains($0.offset) }) {
+                CredentialSession(clientBundleID: $0.element.clientBundleID, title: $0.element.title)
+            }.mapValues(\.count)
         for (i, session) in open.enumerated() where !matched.contains(i) {
-            guard
-                let index = chats.firstIndex(where: {
-                    claimed[$0.id] == nil && $0.clientBundleID == session.clientBundleID && $0.title == session.title
-                })
-            else { continue }
+            func matches(_ chat: Chat) -> Bool {
+                claimed[chat.id] == nil && chat.clientBundleID == session.clientBundleID && chat.title == session.title
+            }
+            let identity = CredentialSession(clientBundleID: session.clientBundleID, title: session.title)
+            let preferred = unmatchedCounts[identity] == 1 ? chats.indices.filter {
+                preferring.contains(chats[$0].id) && matches(chats[$0])
+            } : []
+            let index = preferred.count == 1 ? preferred.first : chats.firstIndex(where: matches)
+            guard let index else { continue }
             claimed[chats[index].id] = session
             matched.insert(i)
         }
@@ -124,13 +134,13 @@ public final class ChatStore: ChatStoring {
         bindings = claimed.compactMapValues(\.window)
         sessions = claimed
 
-        // У сессии с учётными данными очищается старая история, а чат остаётся.
+        // У сессии с учётными данными или привязанным подключением очищается старая история, а чат остаётся.
         let limit = TimeInterval(settings.inactiveChatDays) * 86_400
         chats = chats.compactMap { chat in
             guard claimed[chat.id] == nil else { return chat }
             let expired = now.timeIntervalSince(chat.lastSeenAt) > limit
-            guard retaining.contains(CredentialSession(chat)) else {
-                return chat.messages.isEmpty || expired ? nil : chat
+            guard retaining.contains(CredentialSession(chat)) || chat.hasConnectionBinding else {
+                return (chat.messages.isEmpty && !chat.retainsEmptyHistory) || expired ? nil : chat
             }
             guard expired else { return chat }
             var retained = chat
@@ -200,12 +210,15 @@ public final class ChatStore: ChatStoring {
         return commit(next)
     }
 
-    public func recordResend(_ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date) {
+    public func recordResend(
+        _ result: DeliveryResult, messageID: UUID, chatID: UUID, now: Date, stoppedSettings: ChatSettings?
+    ) {
         guard let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
             let messageIndex = chats[chatIndex].messages.firstIndex(where: { $0.id == messageID })
         else { return }
         var next = chats
         next[chatIndex].messages[messageIndex].result = result
+        next[chatIndex].messages[messageIndex].stoppedSettings = stoppedSettings
         if result == .finished {
             next[chatIndex].messages[messageIndex].sendCount += 1
         }
@@ -245,6 +258,16 @@ public final class ChatStore: ChatStoring {
     }
 
     @discardableResult
+    public func clearHistory(_ chatID: UUID) -> Bool {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
+        var next = chats
+        next[index].messages.removeAll()
+        next[index].lastSentAt = nil
+        next[index].retainsEmptyHistory = true
+        return commit(next)
+    }
+
+    @discardableResult
     public func deleteChat(_ chatID: UUID) -> Bool {
         guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
         var next = chats
@@ -267,6 +290,26 @@ public final class ChatStore: ChatStoring {
         var next = chats
         next[index].settings = settings
         commit(next)
+    }
+
+    @discardableResult
+    public func updateConnectionFile(_ path: String?, chatID: UUID) -> Bool {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
+        var next = chats
+        next[index].connectionFilePath = path
+        next[index].connectionMethod = .file
+        return commit(next)
+    }
+
+    @discardableResult
+    public func updateConnectionMethod(_ method: ConnectionMethod, deviceName: String?, chatID: UUID) -> Bool {
+        guard let index = chats.firstIndex(where: { $0.id == chatID }) else { return false }
+        var next = chats
+        next[index].connectionMethod = method
+        if method == .savedDevice {
+            next[index].connectionDeviceName = deviceName
+        }
+        return commit(next)
     }
 
     @discardableResult

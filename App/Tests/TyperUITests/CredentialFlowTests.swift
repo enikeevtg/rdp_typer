@@ -19,6 +19,45 @@ private final class StubAuthentication: CredentialAuthenticating {
 
 @MainActor
 struct CredentialFlowTests {
+    @Test func clearingHistoryAndDeletingCredentialsAreIndependent() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let key = SymmetricKey(size: .bits256)
+        let store = CredentialStore(fileURL: directory.appendingPathComponent("credentials.json")) { _ in key }
+        let access = CredentialAccess(store: store, authenticator: StubAuthentication())
+        let h = Harness(credentials: access)
+        let id = h.chatID
+        let scope = CredentialSession(try #require(h.model.row(id)).chat)
+        var record = Credential()
+        record.name = "Запись"
+        record.password = "sample"
+        record.typesLogin = false
+        try store.replace([record], for: scope)
+        h.model.setPinned(true, chatID: id)
+        let custom = ChatSettings(stripIndent: true)
+        h.model.updateChatSettings(custom, chatID: id)
+        h.model.setDraft("текст", for: id)
+        h.model.send(chatID: id, secret: false)
+        h.typing.finish()
+        h.model.setMessagePinned(true, messageID: h.messages[0].id, chatID: id)
+        h.model.setDraft("черновик", for: id)
+
+        h.model.clearHistory(id, expectedSession: scope)
+        #expect(h.messages.isEmpty)
+        #expect(store.count(for: scope) == 1)
+        #expect(h.model.row(id)?.chat.pinned == true)
+        #expect(h.model.row(id)?.chat.settings == custom)
+        #expect(h.model.draft(for: id) == "черновик")
+
+        h.model.send(chatID: id, secret: false)
+        h.typing.finish()
+        let history = h.messages
+        h.model.deleteCredentials(id, expectedSession: scope, expectedCount: 1)
+        #expect(store.count(for: scope) == 0)
+        #expect(h.messages == history)
+        #expect(h.model.row(id)?.chat.settings == custom)
+    }
+
     @Test func credentialActivityResetsTheTimeoutAndAnExpiredEditorRequiresAuthentication() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -273,7 +312,7 @@ struct CredentialFlowTests {
         record.name = "Демонстрационная запись"
         record.password = "x"
         record.typesLogin = false
-        record.afterLogin = .none
+        record.afterLogin = .tab
         record.afterPassword = .none
         try store.replace([record], for: scope)
         h.model.sendCredential(record.id, chatID: h.chatID, session: scope)

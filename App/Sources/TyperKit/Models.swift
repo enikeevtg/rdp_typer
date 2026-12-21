@@ -174,9 +174,12 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
     /// Количество завершённых отправок, включая первую.
     public internal(set) var sendCount: Int
     public var pinnedAt: Date?
+    /// Настройки последнего прерванного набора сохранённого текста.
+    public var stoppedSettings: ChatSettings?
 
     public init(
-        id: UUID = UUID(), date: Date, text: String?, length: Int, source: MessageSource, result: DeliveryResult
+        id: UUID = UUID(), date: Date, text: String?, length: Int, source: MessageSource, result: DeliveryResult,
+        stoppedSettings: ChatSettings? = nil
     ) {
         self.id = id
         self.date = date
@@ -185,11 +188,30 @@ public struct Message: Codable, Identifiable, Hashable, Sendable {
         self.source = source
         self.result = result
         self.sendCount = result == .finished ? 1 : 0
+        self.stoppedSettings = stoppedSettings
     }
 
     public var isSecret: Bool { text == nil }
     public var canReuseText: Bool { text != nil && source != .credential }
     public var isPinned: Bool { pinnedAt != nil }
+
+    /// Остаток вычисляется по тем же правилам, что применялись при наборе.
+    public func remainingText(settings: ChatSettings) -> String? {
+        guard canReuseText, let text, case .stopped(let typed, _) = result,
+              typed >= 0 else { return nil }
+        let prepared = TypingSteps.prepare(text, stoppedSettings ?? settings)
+        return typed < prepared.count ? String(prepared.dropFirst(typed)) : nil
+    }
+
+    public var stoppedLength: Int {
+        guard let text, let stoppedSettings else { return length }
+        return TypingSteps.prepare(text, stoppedSettings).count
+    }
+}
+
+public enum ConnectionMethod: String, Codable, Hashable, Sendable {
+    case savedDevice
+    case file
 }
 
 /// Чат — окно сессии RDP-клиента. Узнаётся по клиенту и заголовку окна.
@@ -204,6 +226,23 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
     public var lastSentAt: Date?
     /// Когда окно чата последний раз было открыто — для удаления неактивных.
     public var lastSeenAt: Date
+    /// Явно очищенный чат остаётся доступен до истечения срока хранения.
+    public var retainsEmptyHistory: Bool
+    /// Путь к файлу подключения этой сессии. Не наследуется новыми чатами.
+    public var connectionFilePath: String?
+    /// Явный выбор способа запуска и имя сохранённого устройства Windows App.
+    public var connectionMethod: ConnectionMethod?
+    public var connectionDeviceName: String?
+
+    public var effectiveConnectionMethod: ConnectionMethod {
+        clientBundleID == RDPClient.windowsApp.bundleID ? (connectionMethod ?? .savedDevice) : .file
+    }
+
+    public var effectiveConnectionDeviceName: String { connectionDeviceName ?? title }
+
+    public var hasConnectionBinding: Bool {
+        connectionFilePath != nil || connectionDeviceName != nil || connectionMethod == .savedDevice
+    }
 
     public init(
         id: UUID = UUID(),
@@ -213,7 +252,11 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
         pinned: Bool = false,
         messages: [Message] = [],
         lastSentAt: Date? = nil,
-        lastSeenAt: Date
+        lastSeenAt: Date,
+        retainsEmptyHistory: Bool = false,
+        connectionFilePath: String? = nil,
+        connectionMethod: ConnectionMethod? = nil,
+        connectionDeviceName: String? = nil
     ) {
         self.id = id
         self.clientBundleID = clientBundleID
@@ -223,6 +266,10 @@ public struct Chat: Codable, Identifiable, Hashable, Sendable {
         self.messages = messages
         self.lastSentAt = lastSentAt
         self.lastSeenAt = lastSeenAt
+        self.retainsEmptyHistory = retainsEmptyHistory
+        self.connectionFilePath = connectionFilePath
+        self.connectionMethod = connectionMethod
+        self.connectionDeviceName = connectionDeviceName
     }
 }
 
@@ -292,6 +339,7 @@ extension Message {
         result = try c.decode(DeliveryResult.self, forKey: .result)
         sendCount = try c.decodeIfPresent(Int.self, forKey: .sendCount) ?? (result == .finished ? 1 : 0)
         pinnedAt = try c.decodeIfPresent(Date.self, forKey: .pinnedAt)
+        stoppedSettings = try c.decodeIfPresent(ChatSettings.self, forKey: .stoppedSettings)
     }
 }
 
@@ -307,5 +355,9 @@ extension Chat {
         lastSentAt = try c.decodeIfPresent(Date.self, forKey: .lastSentAt)
         // Нет даты — считаем чат только что виденным, чтобы не удалить историю.
         lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt) ?? Date()
+        retainsEmptyHistory = try c.decodeIfPresent(Bool.self, forKey: .retainsEmptyHistory) ?? false
+        connectionFilePath = try c.decodeIfPresent(String.self, forKey: .connectionFilePath)
+        connectionMethod = try c.decodeIfPresent(ConnectionMethod.self, forKey: .connectionMethod)
+        connectionDeviceName = try c.decodeIfPresent(String.self, forKey: .connectionDeviceName)
     }
 }
