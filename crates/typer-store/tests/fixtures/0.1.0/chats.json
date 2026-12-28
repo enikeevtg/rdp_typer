@@ -1,0 +1,158 @@
+[
+  {
+    "clientBundleID" : "com.microsoft.rdc.macos",
+    "id" : "4790D02C-CDC0-47C4-8F4B-C876F2D98F4B",
+    "lastSeenAt" : "2023-11-14T22:16:40.000Z",
+    "lastSentAt" : "2023-11-14T22:14:30.000Z",
+    "messages" : [
+      {
+        "date" : "2023-11-14T22:13:30.500Z",
+        "id" : "6E927AFB-B0C8-4F98-8BC3-08A951584852",
+        "length" : 21,
+        "pinnedAt" : "2023-11-14T22:14:40.500Z",
+        "result" : {
+          "finished" : {
+
+          }
+        },
+        "sendCount" : 2,
+        "source" : "field",
+        "text" : "привет 👨‍👩‍👧\nвторая строка"
+      },
+      {
+        "date" : "2023-11-14T22:13:40.000Z",
+        "id" : "18EE21CB-6A09-4101-8834-A0EB6D591711",
+        "length" : 27,
+        "result" : {
+          "stopped" : {
+            "reason" : "Нажата клавиша",
+            "typed" : 4
+          }
+        },
+        "sendCount" : 1,
+        "source" : "clipboard",
+        "stoppedSettings" : {
+          "delayMs" : 4,
+          "holdMs" : 1,
+          "newline" : "shiftEnter",
+          "stripIndent" : true
+        },
+        "text" : "  длинный текст\n\tс отступами"
+      },
+      {
+        "date" : "2023-11-14T22:13:50.250Z",
+        "id" : "C1CCE2CE-87E9-44BA-A857-91813B9F7D23",
+        "length" : 12,
+        "result" : {
+          "finished" : {
+
+          }
+        },
+        "sendCount" : 1,
+        "source" : "clipboard"
+      },
+      {
+        "date" : "2023-11-14T22:14:00.000Z",
+        "id" : "A84BF70C-B668-409E-88CD-6706ADC81B1C",
+        "length" : 12,
+        "result" : {
+          "failed" : {
+            "_0" : "Окно потеряло фокус"
+          }
+        },
+        "sendCount" : 0,
+        "source" : "field",
+        "text" : "не набралось"
+      },
+      {
+        "date" : "2023-11-14T22:14:10.000Z",
+        "id" : "B4F330F3-D8D9-47AF-BB30-9E072017EC31",
+        "length" : 8,
+        "result" : {
+          "finished" : {
+
+          }
+        },
+        "sendCount" : 1,
+        "source" : "credential"
+      }
+    ],
+    "pinned" : true,
+    "retainsEmptyHistory" : false,
+    "settings" : {
+      "delayMs" : 7,
+      "holdMs" : 3,
+      "newline" : "shiftEnter",
+      "stripIndent" : false
+    },
+    "title" : "Сервер 1"
+  },
+  {
+    "clientBundleID" : "com.microsoft.rdc.macos",
+    "connectionFilePath" : "\/Users\/example\/Documents\/Сервер 2.rdp",
+    "connectionMethod" : "file",
+    "id" : "267A0851-7016-4182-A561-1CAE82205099",
+    "lastSeenAt" : "2023-11-14T22:15:00.000Z",
+    "lastSentAt" : "2023-11-14T22:15:00.000Z",
+    "messages" : [
+      {
+        "date" : "2023-11-14T22:15:00.000Z",
+        "id" : "A6C9A5C2-9605-43AA-A8EB-25C9D7BCCD5D",
+        "length" : 6,
+        "result" : {
+          "finished" : {
+
+          }
+        },
+        "sendCount" : 1,
+        "source" : "field",
+        "text" : "ls -la"
+      }
+    ],
+    "pinned" : false,
+    "retainsEmptyHistory" : false,
+    "settings" : {
+      "delayMs" : 3,
+      "holdMs" : 2,
+      "newline" : "shiftEnter",
+      "stripIndent" : true
+    },
+    "title" : "Сервер 2"
+  },
+  {
+    "clientBundleID" : "com.microsoft.rdc.macos",
+    "connectionDeviceName" : "Debug PC",
+    "connectionMethod" : "savedDevice",
+    "id" : "47147610-F8D8-4D47-A5B8-0098A5CE1133",
+    "lastSeenAt" : "2023-11-14T22:13:20.122Z",
+    "messages" : [
+
+    ],
+    "pinned" : false,
+    "retainsEmptyHistory" : false,
+    "settings" : {
+      "delayMs" : 3,
+      "holdMs" : 2,
+      "newline" : "shiftEnter",
+      "stripIndent" : true
+    },
+    "title" : "Отладка"
+  },
+  {
+    "clientBundleID" : "com.example.rdp-other",
+    "id" : "638691B9-63A3-41C0-A1EF-E81D0A0C24B7",
+    "lastSeenAt" : "2023-11-14T22:15:10.000Z",
+    "messages" : [
+
+    ],
+    "pinned" : false,
+    "retainsEmptyHistory" : true,
+    "settings" : {
+      "delayMs" : 3,
+      "holdMs" : 2,
+      "newline" : "shiftEnter",
+      "stripIndent" : true
+    },
+    "title" : "Чужой"
+  }
+]

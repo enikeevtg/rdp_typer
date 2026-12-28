@@ -37,6 +37,18 @@ gpui-component = "=1.2.0"
 # и не на каждом раннере. Linux: только X11 (включая XWayland), как в плане.
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "x11"] }
 
+# Ядро и хранение.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "now"] }
+uuid = { version = "1", features = ["v4"] }
+unicode-segmentation = "1"
+thiserror = "2"
+aes-gcm = "0.10"
+base64 = "0.22"
+dirs = "6"
+tempfile = "3"
+
 # Локализация.
 fluent-bundle = "0.16"
 unic-langid = "0.9"

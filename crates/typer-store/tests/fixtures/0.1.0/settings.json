@@ -1,0 +1,49 @@
+{
+  "clients" : [
+    {
+      "bundleID" : "com.microsoft.rdc.macos",
+      "hasKeyboardModes" : true,
+      "name" : "Windows App",
+      "serviceWindowTitles" : [
+        "Connection Center",
+        "Settings"
+      ]
+    },
+    {
+      "bundleID" : "com.example.rdp-other",
+      "hasKeyboardModes" : false,
+      "name" : "Другой клиент",
+      "serviceWindowTitles" : [
+        "Меню",
+        "Hub"
+      ]
+    }
+  ],
+  "confirmThreshold" : 500,
+  "credentialAuthentication" : {
+    "afterInactivity" : true,
+    "afterOpening" : false,
+    "afterSystemUnlock" : true,
+    "mode" : "always"
+  },
+  "defaultChatSettings" : {
+    "delayMs" : 3,
+    "holdMs" : 2,
+    "newline" : "shiftEnter",
+    "stripIndent" : true
+  },
+  "historyLimit" : 5,
+  "hotKeys" : {
+    "typeClipboard" : {
+      "keyCode" : 96,
+      "modifiers" : 6400
+    },
+    "typeClipboardSecret" : {
+      "keyCode" : 36,
+      "modifiers" : 6912
+    }
+  },
+  "inactiveChatDays" : 14,
+  "launchAtLogin" : false,
+  "switchKeyboardMode" : false
+}

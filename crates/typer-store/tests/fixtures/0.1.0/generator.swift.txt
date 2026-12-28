@@ -1,0 +1,140 @@
+// Генератор фикстур 0.1.0: настоящий код TyperKit пишет chats.json,
+// settings.json и credentials.json. Запуск: swift run Gen <папка-вывода>.
+
+import CryptoKit
+import Foundation
+
+@testable import TyperKit
+
+// Фиксированный 256-битный ключ только для тестов.
+let keyBytes: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: 0xA0 + $0 * 7) }
+let key = SymmetricKey(data: keyBytes)
+
+// Целая секунда плюс миллисекунды: переживает формат ISO 8601 без потерь.
+func t(_ seconds: Double) -> Date { Date(timeIntervalSince1970: 1_700_000_000 + seconds) }
+
+let outDir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ".")
+try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+let chatsURL = outDir.appendingPathComponent("chats.json")
+let settingsURL = outDir.appendingPathComponent("settings.json")
+let credentialsURL = outDir.appendingPathComponent("credentials.json")
+for url in [chatsURL, settingsURL, credentialsURL] { try? FileManager.default.removeItem(at: url) }
+
+let windowsApp = RDPClient.windowsApp.bundleID
+let other = "com.example.rdp-other"
+
+func win(_ token: Int) -> WindowRef { WindowRef(pid: 100, token: token) }
+func session(_ title: String, _ token: Int, client: String = windowsApp) -> SessionWindow {
+    SessionWindow(clientBundleID: client, title: title, window: win(token))
+}
+
+MainActor.assumeIsolated {
+    // MARK: Глобальные настройки с нестандартными значениями
+
+    var global = GlobalSettings()
+    global.historyLimit = 5
+    global.confirmThreshold = 500
+    global.inactiveChatDays = 14
+    global.switchKeyboardMode = false
+    global.launchAtLogin = false
+    global.defaultChatSettings = ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 3, holdMs: 2)
+    // ⌃⌥⌘F5 и ⌃⌥⇧⌘Return: клавиши F5 (0x60) и Return (0x24).
+    global.hotKeys = HotKeyBindings(
+        typeClipboard: HotKey(keyCode: 0x60, modifiers: HotKey.control | HotKey.option | HotKey.command),
+        typeClipboardSecret: HotKey(
+            keyCode: 0x24, modifiers: HotKey.control | HotKey.option | HotKey.command | HotKey.shift)
+    )
+    global.clients = [
+        .windowsApp,
+        RDPClient(bundleID: other, name: "Другой клиент", serviceWindowTitles: ["Меню", "Hub"], hasKeyboardModes: false),
+    ]
+    global.credentialAuthentication.afterOpening = false
+    global.credentialAuthentication.afterInactivity = true
+    global.credentialAuthentication.mode = .always
+    let settings = SettingsStore(fileURL: settingsURL)
+    precondition(settings.update(global))
+
+    // MARK: Чаты
+
+    let store = ChatStore(fileURL: chatsURL)
+    store.sync(
+        sessions: [
+            session("Сервер 1", 1), session("Сервер 2", 2), session("Отладка", 3),
+            session("Чужой", 4, client: other),
+        ],
+        settings: global, now: t(0.123))
+    @MainActor func id(_ title: String) -> UUID { store.chats.first { $0.title == title }!.id }
+    let s1 = id("Сервер 1"), s2 = id("Сервер 2"), debug = id("Отладка"), foreign = id("Чужой")
+
+    // Сервер 1: закреплённый чат, обычные, закреплённое, секретное и прерванное сообщения.
+    let hello = Message(date: t(10.5), text: "привет 👨‍👩‍👧\nвторая строка", length: 21, source: .field, result: .finished)
+    let stopped = Message(date: t(20), text: "  длинный текст\n\tс отступами", length: 27, source: .clipboard,
+                          result: .finished)
+    let secret = Message(date: t(30.25), text: nil, length: 12, source: .clipboard, result: .finished)
+    let failed = Message(date: t(40), text: "не набралось", length: 12, source: .field,
+                         result: .failed("Окно потеряло фокус"))
+    let credential = Message(date: t(50), text: nil, length: 8, source: .credential, result: .finished)
+    for m in [hello, stopped, secret, failed, credential] { precondition(store.append(m, to: s1, limit: 11, now: m.date)) }
+    store.recordResend(.stopped(typed: 4, reason: "Нажата клавиша"), messageID: stopped.id, chatID: s1, now: t(60),
+                       stoppedSettings: ChatSettings(newline: .shiftEnter, stripIndent: true, delayMs: 4, holdMs: 1))
+    store.recordResend(.finished, messageID: hello.id, chatID: s1, now: t(70))
+    store.setMessagePinnedAt(t(80.5), messageID: hello.id, chatID: s1, limit: 11)
+    store.setPinned(true, chatID: s1)
+    store.updateSettings(ChatSettings(newline: .shiftEnter, stripIndent: false, delayMs: 7, holdMs: 3), chatID: s1)
+
+    // Сервер 2: привязка к файлу подключения.
+    store.append(
+        Message(date: t(100), text: "ls -la", length: 6, source: .field, result: .finished), to: s2, limit: 11,
+        now: t(100))
+    precondition(store.updateConnectionFile("/Users/example/Documents/Сервер 2.rdp", chatID: s2))
+
+    // Отладка: сохранённое устройство Windows App под другим именем.
+    precondition(store.updateConnectionMethod(.savedDevice, deviceName: "Debug PC", chatID: debug))
+
+    // Чужой клиент: очищенная история удерживает пустой чат.
+    store.append(
+        Message(date: t(110), text: "x", length: 1, source: .field, result: .finished), to: foreign, limit: 11,
+        now: t(110))
+    precondition(store.clearHistory(foreign))
+
+    // Окна закрыты, кроме двух: «Сервер 2» и «Отладка» остаются неактивными, «Чужой» тоже.
+    store.sync(sessions: [session("Сервер 1", 1)], settings: global, now: t(200))
+
+    // MARK: Учётные данные для двух сессий
+
+    let credentials = CredentialStore(fileURL: credentialsURL) { _ in key }
+    func record(_ name: String, login: String, password: String, typesLogin: Bool = true,
+                afterLogin: CredentialTransition = .tab, afterPassword: CredentialTransition = .tab,
+                history: Bool = false, uuid: String) -> Credential {
+        var r = Credential()
+        r.id = UUID(uuidString: uuid)!
+        r.name = name
+        r.login = login
+        r.password = password
+        r.typesLogin = typesLogin
+        r.afterLogin = afterLogin
+        r.afterPassword = afterPassword
+        r.recordsHistory = history
+        return r
+    }
+    try! credentials.replace(
+        [
+            record("Администратор", login: "admin", password: "p@ss word-1", afterLogin: .enter, afterPassword: .none,
+                   history: true, uuid: "11111111-2222-3333-4444-555555555551"),
+            record("Только пароль", login: "", password: "пароль—ё", typesLogin: false,
+                   uuid: "11111111-2222-3333-4444-555555555552"),
+        ],
+        for: CredentialSession(clientBundleID: windowsApp, title: "Сервер 1"))
+    try! credentials.replace(
+        [record("Тест", login: "user", password: "secret-2", uuid: "11111111-2222-3333-4444-555555555553")],
+        for: CredentialSession(clientBundleID: other, title: "Чужой"))
+
+    // Контрольное чтение настоящим кодом.
+    let check = CredentialStore(fileURL: credentialsURL) { _ in key }
+    precondition(check.sessions.count == 2)
+    precondition(try! check.records(for: CredentialSession(clientBundleID: windowsApp, title: "Сервер 1")).count == 2)
+}
+
+try! (keyBytes.map { String(format: "%02x", $0) }.joined() + "\n")
+    .write(to: outDir.appendingPathComponent("key.hex"), atomically: true, encoding: .utf8)
+print("готово: \(outDir.path)")
