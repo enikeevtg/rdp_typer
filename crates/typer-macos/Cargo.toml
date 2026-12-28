@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 typer-platform.workspace = true
 typer-core.workspace = true
+typer-store.workspace = true
 
 # Зависимости только для macOS. Версии те же, что в tools/typer-spike.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -31,24 +32,28 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std", "NSWorkspace", "NSRunningApplication", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem",
     "NSImage", "NSEvent", "NSPasteboard", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton",
     "NSControl", "NSView", "NSCell", "NSFont", "NSColor", "NSAttributedString", "NSApplicationScripting",
-    "block2",
+    "block2", "objc2-core-foundation", "libc",
 ] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = [
     "std", "HIServices", "AXUIElement", "AXValue", "AXError", "AXAttributeConstants", "AXActionConstants",
-    "AXRoleConstants", "AXNotificationConstants", "AXConstants", "AXValueConstants", "objc2-core-graphics",
+    "AXRoleConstants", "AXNotificationConstants", "AXConstants", "AXValueConstants", "objc2-core-graphics", "libc",
 ] }
 
 # typist.rs, hotkeys.rs: события CGEvent, CGEventTap, источник событий, проверка прав ввода.
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
     "std", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "CGDirectDisplay",
-    "CGError", "CGGeometry",
+    "CGError", "CGGeometry", "libc",
 ] }
 
 # secrets.rs: ключ в Связке ключей (служба local.rdptyper.credentials).
 security-framework = "3"
+core-foundation = "0.10"
+
+# status.rs: выполнение на главной очереди.
+dispatch2 = "0.3"
 
 # secrets.rs: UserAuth через LocalAuthentication.
 objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LAError", "LAPublicDefines", "block2"] }
 
 # login_item.rs: SMAppService.
-objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "block2"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "block2", "objc2", "objc2-foundation", "objc2-core-foundation"] }

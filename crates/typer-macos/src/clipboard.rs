@@ -1,5 +1,6 @@
 //! Чтение текста из буфера обмена, `NSPasteboard` (агент B).
 
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use typer_platform::Clipboard;
 
 #[derive(Debug, Default)]
@@ -13,6 +14,10 @@ impl MacClipboard {
 
 impl Clipboard for MacClipboard {
     fn read_string(&self) -> Option<String> {
-        None
+        // SAFETY: статическая константа AppKit.
+        let kind = unsafe { NSPasteboardTypeString };
+        NSPasteboard::generalPasteboard()
+            .stringForType(kind)
+            .map(|s| s.to_string())
     }
 }

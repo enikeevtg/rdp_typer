@@ -17,6 +17,7 @@ use typer_platform::{Backend, Capabilities};
 
 pub mod ax;
 pub mod clipboard;
+pub mod devices;
 pub mod hotkeys;
 pub mod launcher;
 pub mod login_item;
@@ -26,17 +27,29 @@ pub mod status;
 pub mod typist;
 pub mod windows;
 
-/// Службы macOS. Каркас: пока всё «не поддерживается», `capabilities` включают
-/// агенты по мере готовности своих модулей.
+/// Службы macOS: на этой ОС поддерживается всё.
 pub fn backend() -> Backend {
+    let keyboard_mode: Arc<dyn typer_platform::KeyboardMode> = Arc::new(windows::MacKeyboardMode::new());
     Backend {
-        // Агенты ставят `true` у того, что реализовали.
-        capabilities: Capabilities::NONE,
+        capabilities: Capabilities {
+            windows: true,
+            typing: true,
+            keyboard_mode: true,
+            hotkeys: true,
+            clipboard: true,
+            launch_file: true,
+            launch_saved_device: true,
+            secret_key_store: true,
+            user_auth: true,
+            permissions: true,
+            login_item: true,
+            status_indicator: true,
+        },
         // Агент A.
         windows: Arc::new(windows::MacWindows::new()),
-        keyboard_mode: Arc::new(windows::MacKeyboardMode::new()),
+        keyboard_mode: Arc::clone(&keyboard_mode),
         // Агент B.
-        typist: Arc::new(typist::MacTypist::new()),
+        typist: Arc::new(typist::MacTypist::new(keyboard_mode)),
         hotkeys: Arc::new(hotkeys::MacHotKeys::new()),
         clipboard: Arc::new(clipboard::MacClipboard::new()),
         permissions: Arc::new(permissions::MacPermissions::new()),
