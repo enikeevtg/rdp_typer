@@ -1,0 +1,19 @@
+[package]
+name = "typer-mac-check"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Пошаговая проверка бэкенда macOS на живом Windows App"
+
+[lints]
+workspace = true
+
+# Только macOS; на других ОС бинарник собирается пустой и сразу выходит.
+[target.'cfg(target_os = "macos")'.dependencies]
+typer-macos.workspace = true
+typer-platform.workspace = true
+typer-core.workspace = true
+typer-store.workspace = true
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
+dispatch2 = "0.3"
