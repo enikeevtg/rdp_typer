@@ -30,3 +30,20 @@ impl Render for DialogsHost {
         div()
     }
 }
+
+/// Переход к сообщению из списка закреплённых: прокрутку делает чат.
+pub type JumpToMessage = std::rc::Rc<dyn Fn(uuid::Uuid, &mut Window, &mut gpui::App)>;
+
+/// Открыть список всех закреплённых сообщений сессии. Вызывает панель
+/// закреплённых в чате (U1b); реализует U3. Выбор сообщения — прокрутка к нему
+/// через `on_jump` (её делает чат).
+#[allow(dead_code)] // до подключения в чате (U1b)
+pub fn open_pinned_list(
+    host: &Entity<ModelHost>,
+    chat_id: uuid::Uuid,
+    on_jump: JumpToMessage,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let _ = (host, chat_id, on_jump, window, cx);
+}

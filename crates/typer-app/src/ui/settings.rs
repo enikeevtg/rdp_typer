@@ -26,3 +26,10 @@ impl Render for SettingsView {
             .child(self.host.read(cx).i18n().tr("placeholder"))
     }
 }
+
+/// Открыть настройки сессии `chat_id` поверх главного окна. Вызывает шапка чата
+/// (U1b) и контекстное меню строки (U1a); реализует U2.
+#[allow(dead_code)] // до подключения в шапке чата (U1b)
+pub fn open_chat_settings(host: &Entity<ModelHost>, chat_id: uuid::Uuid, window: &mut Window, cx: &mut gpui::App) {
+    let _ = (host, chat_id, window, cx);
+}

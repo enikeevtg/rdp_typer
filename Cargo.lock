@@ -6018,6 +6018,7 @@ dependencies = [
  "typer-store",
  "typer-windows",
  "unic-langid",
+ "uuid",
 ]
 
 [[package]]

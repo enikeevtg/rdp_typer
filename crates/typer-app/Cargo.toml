@@ -12,6 +12,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+uuid.workspace = true
 typer-core.workspace = true
 typer-store.workspace = true
 typer-model.workspace = true
