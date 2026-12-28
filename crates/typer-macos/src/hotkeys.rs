@@ -278,6 +278,7 @@ extern "C" fn on_hot_key(_call: *mut c_void, event: EventRef, user_data: *mut c_
     NO_ERR
 }
 
+#[derive(Clone)]
 pub struct MacHotKeys {
     inner: Arc<Inner>,
 }
@@ -368,6 +369,18 @@ impl HotKeys for MacHotKeys {
         bindings: &HotKeyBindings,
         handler: Arc<dyn Fn(HotKeyAction) + Send + Sync>,
     ) -> Vec<(HotKeyAction, HotKeyError)> {
+        // Carbon принимает регистрацию только с главного потока: с другого
+        // сочетания регистрируются, но не срабатывают.
+        if objc2::MainThreadMarker::new().is_none() {
+            let this = self.clone();
+            let bindings = bindings.clone();
+            let result = Arc::new(Mutex::new(Vec::new()));
+            let out = Arc::clone(&result);
+            dispatch2::DispatchQueue::main().exec_sync(move || {
+                *out.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = this.register(&bindings, handler);
+            });
+            return std::mem::take(&mut *result.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        }
         let mut state = self.inner.lock();
         let install = self.install_handler(&mut state);
         for r in state.refs.drain(..) {
