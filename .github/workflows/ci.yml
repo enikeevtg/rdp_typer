@@ -23,14 +23,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ./.github/actions/linux-deps
       # Версия берётся из rust-toolchain.toml (stable + clippy + rustfmt)
       - name: Установить Rust
         run: rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Ошибки дублируются аннотациями: их видно без доступа к логам
+      - name: cargo clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --message-format=short -- -D warnings 2>&1 | tee clippy.log || {
+            grep -E '(error|warning)' clippy.log | head -30 | sed 's/^/::error::/'
+            exit 1
+          }
 
   test:
     name: Test (${{ matrix.os }})
@@ -41,7 +49,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Системные зависимости (Linux)
         if: runner.os == 'Linux'
