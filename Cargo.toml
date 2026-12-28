@@ -9,6 +9,7 @@ members = [
     "crates/typer-windows",
     "crates/typer-linux",
     "crates/typer-app",
+    "tools/typer-spike",
 ]
 
 [workspace.package]
@@ -52,6 +53,8 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 cast_precision_loss = "allow"
+# Русские комментарии часто упоминают FreeRDP, PowerShell и т. п. без обратных кавычек.
+doc_markdown = "allow"
 
 # Зависимости на нижние крейты появляются раньше их использования (каркас).
 [workspace.lints.cargo]

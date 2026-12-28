@@ -67,6 +67,9 @@ jobs:
       - name: Сборка typer-app (release)
         run: cargo build -p typer-app --release
 
+      - name: Сборка typer-spike (release)
+        run: cargo build -p typer-spike --release
+
       # Linux: lavapipe — программный Vulkan, окно рисуется под Xvfb
       - name: Выбрать lavapipe (Linux)
         if: runner.os == 'Linux'
@@ -112,5 +115,7 @@ jobs:
           path: |
             target/release/rdp-typer
             target/release/rdp-typer.exe
+            target/release/typer-spike
+            target/release/typer-spike.exe
           if-no-files-found: error
           retention-days: 7

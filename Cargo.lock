@@ -5847,6 +5847,13 @@ name = "typer-platform"
 version = "0.2.0"
 
 [[package]]
+name = "typer-spike"
+version = "0.2.0"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "typer-store"
 version = "0.2.0"
 dependencies = [

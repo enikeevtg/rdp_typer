@@ -1,0 +1,19 @@
+[package]
+name = "typer-spike"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Проверка набора контрольной строки в настоящих RDP-клиентах (этап 1)"
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-segmentation = "1"
+
+# Каждая ОС — свой раздел; правит его только агент этой ОС.
+[target.'cfg(target_os = "macos")'.dependencies]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+
+[target.'cfg(target_os = "linux")'.dependencies]
