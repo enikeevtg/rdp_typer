@@ -5,7 +5,7 @@
 
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -34,9 +34,6 @@ const SHIFT_FLAGS: u64 = CGEventFlags::MaskShift.0 | 0x02;
 const MAX_UNITS: usize = 20;
 /// Ожидание отпускания модификаторов сочетания.
 const MODIFIER_TIMEOUT: Duration = Duration::from_secs(3);
-/// Пока события переключения режима (их шлёт `KeyboardMode`, без нашей метки)
-/// доходят до tap, остановка по вводу не срабатывает.
-const MODE_SWITCH_GRACE: Duration = Duration::from_millis(250);
 
 fn modifier_mask() -> u64 {
     CGEventFlags::MaskCommand.0
@@ -99,9 +96,6 @@ fn percent(typed: usize, total: usize) -> usize {
 struct StopFlag {
     set: AtomicBool,
     reason: Mutex<Option<StopReason>>,
-    base: Instant,
-    /// Миллисекунды от `base`, до которых события игнорируются; `u64::MAX` — пока идёт переключение.
-    grace_until: AtomicU64,
 }
 
 impl StopFlag {
@@ -109,8 +103,6 @@ impl StopFlag {
         Self {
             set: AtomicBool::new(false),
             reason: Mutex::new(None),
-            base: Instant::now(),
-            grace_until: AtomicU64::new(0),
         }
     }
 
@@ -130,25 +122,6 @@ impl StopFlag {
     fn reason(&self) -> Option<StopReason> {
         *lock(&self.reason)
     }
-
-    fn millis(&self) -> u64 {
-        u64::try_from(self.base.elapsed().as_millis()).unwrap_or(u64::MAX - 1)
-    }
-
-    fn suspend_input_stop(&self) {
-        self.grace_until.store(u64::MAX, Ordering::SeqCst);
-    }
-
-    fn resume_input_stop(&self) {
-        self.grace_until.store(
-            self.millis() + u64::try_from(MODE_SWITCH_GRACE.as_millis()).unwrap_or(0),
-            Ordering::SeqCst,
-        );
-    }
-
-    fn in_grace(&self) -> bool {
-        self.millis() < self.grace_until.load(Ordering::SeqCst)
-    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -161,29 +134,34 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// в него не попадает.
 struct Poster {
     source: CFRetained<CGEventSource>,
+    /// Процесс клиента; `None` — общий поток ввода (HID).
+    target_pid: Option<i32>,
 }
 
 impl Poster {
-    fn new() -> Option<Self> {
+    fn new(target_pid: Option<i32>) -> Option<Self> {
         let source = CGEventSource::new(CGEventSourceStateID::Private)?;
         CGEventSource::set_user_data(Some(&source), EVENT_MARKER);
-        Some(Self { source })
+        Some(Self { source, target_pid })
     }
 
     fn event(&self, key: u16, down: bool) -> Option<CFRetained<CGEvent>> {
         CGEvent::new_keyboard_event(Some(&self.source), key, down)
     }
 
-    fn post(event: &CGEvent) {
+    fn post(&self, event: &CGEvent) {
         // Метка и в самом событии: источник её не всегда переносит.
         CGEvent::set_integer_value_field(Some(event), CGEventField::EventSourceUserData, EVENT_MARKER);
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
+        match self.target_pid {
+            Some(pid) => CGEvent::post_to_pid(pid, Some(event)),
+            None => CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event)),
+        }
     }
 
     fn key(&self, key: u16, down: bool, flags: u64) {
         if let Some(event) = self.event(key, down) {
             CGEvent::set_flags(Some(&event), CGEventFlags(flags));
-            Self::post(&event);
+            self.post(&event);
         }
     }
 
@@ -193,7 +171,7 @@ impl Poster {
         if let Some(event) = self.event(key, down) {
             CGEvent::set_type(Some(&event), CGEventType::FlagsChanged);
             CGEvent::set_flags(Some(&event), CGEventFlags(flags));
-            Self::post(&event);
+            self.post(&event);
         }
     }
 
@@ -216,7 +194,7 @@ impl Poster {
                     CGEvent::set_flags(Some(&event), CGEventFlags(0));
                     // SAFETY: указатель и длина берутся из одного живого среза.
                     unsafe { CGEvent::keyboard_set_unicode_string(Some(&event), chunk.len() as _, chunk.as_ptr()) };
-                    Self::post(&event);
+                    self.post(&event);
                 }
                 if down {
                     sleep_ms(hold_ms);
@@ -224,6 +202,14 @@ impl Poster {
             }
         }
         true
+    }
+
+    /// ⌃⌘U / ⌃⌘K — режим клавиатуры Windows App. Только клавиша с флагами, без
+    /// нажатий модификаторов; идёт тем же источником и в ту же очередь, что и
+    /// символы, пауз до и после нет.
+    fn mode_shortcut(&self, mode: KeyboardModeKind) {
+        let flags = CGEventFlags::MaskControl.0 | CGEventFlags::MaskCommand.0;
+        self.tap(crate::windows::mode_shortcut_key(mode), flags, 10);
     }
 
     /// ⇧Enter: Shift отдельными событиями flagsChanged вокруг Return.
@@ -278,9 +264,7 @@ unsafe extern "C-unwind" fn tap_callback(
     } else {
         let marker = CGEvent::integer_value_field(Some(event_ref), CGEventField::EventSourceUserData);
         let flags = CGEvent::flags(Some(event_ref)).0;
-        if let Some(reason) = stop_reason_for_event(kind, flags, marker)
-            && !ctx.flag.in_grace()
-        {
+        if let Some(reason) = stop_reason_for_event(kind, flags, marker) {
             ctx.flag.set(reason);
         }
     }
@@ -488,16 +472,15 @@ impl Job {
         !self.flag.is_set()
     }
 
-    /// Переключение режима: события без нашей метки не должны остановить набор.
-    fn set_mode(&self, mode: KeyboardModeKind) -> bool {
-        self.flag.suspend_input_stop();
-        let ok = self.keyboard_mode.set(&self.request.client, mode).is_ok();
-        self.flag.resume_input_stop();
-        ok
-    }
-
     fn run(&self, progress: &Arc<dyn Fn(TypingProgress) + Send + Sync>) -> TypingOutcome {
-        let Some(poster) = Poster::new() else {
+        // Адресно в процесс клиента — только когда проверяется фокус, как в Swift.
+        let pid = self
+            .request
+            .verify_focus
+            .as_ref()
+            .and(self.request.target_process)
+            .and_then(|p| i32::try_from(p).ok());
+        let Some(poster) = Poster::new(pid) else {
             return TypingOutcome::Failed(TypingError::EventCreationFailed);
         };
         let total = self.steps.len();
@@ -514,11 +497,8 @@ impl Job {
         let watcher = StopWatcher::start(&self.flag);
 
         let switched = switch && self.can_type();
-        if switched && !self.set_mode(KeyboardModeKind::Unicode) {
-            if let Some(w) = watcher {
-                w.stop();
-            }
-            return TypingOutcome::Failed(TypingError::KeyboardModeFailed);
+        if switched {
+            poster.mode_shortcut(KeyboardModeKind::Unicode);
         }
 
         let mut typed = 0;
@@ -550,7 +530,7 @@ impl Job {
         }
         // Возврат режима безопасен только в исходном окне.
         if should_restore(switched, self.has_focus()) {
-            self.set_mode(KeyboardModeKind::Scancode);
+            poster.mode_shortcut(KeyboardModeKind::Scancode);
         }
         outcome(typed, total, self.flag.reason())
     }
@@ -659,16 +639,6 @@ mod tests {
         flag.set(StopReason::UserKey);
         assert!(flag.is_set());
         assert_eq!(flag.reason(), Some(StopReason::FocusLost));
-    }
-
-    #[test]
-    fn grace_window() {
-        let flag = StopFlag::new();
-        assert!(!flag.in_grace());
-        flag.suspend_input_stop();
-        assert!(flag.in_grace());
-        flag.resume_input_stop();
-        assert!(flag.in_grace());
     }
 
     #[test]

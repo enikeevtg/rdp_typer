@@ -219,6 +219,14 @@ const EVENT_MARKER: i64 = 0x5244_5054;
 const KEY_U: u16 = 32;
 const KEY_K: u16 = 40;
 
+/// Код клавиши сочетания ⌃⌘ режима клавиатуры: U — Unicode, K — Scancode.
+pub(crate) fn mode_shortcut_key(mode: KeyboardModeKind) -> u16 {
+    match mode {
+        KeyboardModeKind::Unicode => KEY_U,
+        KeyboardModeKind::Scancode => KEY_K,
+    }
+}
+
 /// Шаг опроса, как 50 мс в `waitUntil`.
 const POLL_STEP: Duration = Duration::from_millis(50);
 const DEFAULT_WAIT: Duration = Duration::from_secs(2);
@@ -1062,6 +1070,12 @@ impl Drop for MacWindows {
 }
 
 impl WindowService for MacWindows {
+    fn process_of(&self, window: WindowRef) -> Option<u32> {
+        self.inner
+            .with_state(|s| s.known.iter().find(|k| k.token == window.0).map(|k| k.pid))
+            .and_then(|pid| u32::try_from(pid).ok())
+    }
+
     fn configure(&self, clients: Vec<RdpClient>) {
         self.inner.with_state(|s| {
             s.known.retain(|k| clients.iter().any(|c| c.client_id == k.client_id));
@@ -1163,10 +1177,7 @@ impl KeyboardMode for MacKeyboardMode {
             return Err(KeyboardModeError::Unsupported);
         }
         let pid = Self::client_pid(client).ok_or_else(|| KeyboardModeError::Failed("клиент не запущен".into()))?;
-        let code = match mode {
-            KeyboardModeKind::Unicode => KEY_U,
-            KeyboardModeKind::Scancode => KEY_K,
-        };
+        let code = mode_shortcut_key(mode);
         // Своё состояние модификаторов: физическая клавиатура в него не попадает.
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .ok_or_else(|| KeyboardModeError::Failed("не удалось создать источник событий клавиатуры".into()))?;

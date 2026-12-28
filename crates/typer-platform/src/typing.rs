@@ -75,6 +75,9 @@ pub struct TypingRequest {
     pub credential_steps: Option<Vec<TypingStep>>,
     /// При потере фокуса целевого окна набор прекращается.
     pub verify_focus: Option<FocusCheck>,
+    /// Процесс окна клиента: бэкенды, умеющие адресовать процесс, шлют нажатия
+    /// ему; `None` — в общий поток ввода системы.
+    pub target_process: Option<u32>,
 }
 
 impl TypingRequest {
@@ -87,6 +90,7 @@ impl TypingRequest {
             wait_for_modifier_release: false,
             credential_steps: None,
             verify_focus: None,
+            target_process: None,
         }
     }
 }

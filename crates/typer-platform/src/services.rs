@@ -27,6 +27,12 @@ pub trait WindowService: Send + Sync {
     /// Сессия, окно которой сейчас впереди; `None` — впереди не окно сессии.
     fn frontmost_session(&self) -> Option<SessionWindow>;
 
+    /// Процесс клиента, которому принадлежит окно: для `TypingRequest::target_process`.
+    /// `None` — неизвестно или ОС не адресует события процессу.
+    fn process_of(&self, _window: WindowRef) -> Option<u32> {
+        None
+    }
+
     /// Проверка целевого окна во время набора. Список сессий не меняется.
     fn is_focused(&self, window: WindowRef, session: &CredentialSession) -> bool {
         self.frontmost_session()
