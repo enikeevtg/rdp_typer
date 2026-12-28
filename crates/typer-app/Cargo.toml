@@ -12,13 +12,23 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+typer-core.workspace = true
+typer-store.workspace = true
 typer-model.workspace = true
+# Фейки нужны для `--demo`.
+typer-platform = { workspace = true, features = ["fakes"] }
 gpui.workspace = true
 gpui-component.workspace = true
 gpui_platform.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true
 sys-locale.workspace = true
+tempfile.workspace = true
+# Очередь событий из потоков бэкенда в задачу на главном потоке.
+async-channel = "2"
+
+[dev-dependencies]
+fluent-syntax = "0.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 typer-macos.workspace = true

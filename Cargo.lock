@@ -6002,14 +6002,20 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 name = "typer-app"
 version = "0.2.0"
 dependencies = [
+ "async-channel",
  "fluent-bundle",
+ "fluent-syntax",
  "gpui",
  "gpui-component",
  "gpui_platform",
  "sys-locale",
+ "tempfile",
+ "typer-core",
  "typer-linux",
  "typer-macos",
  "typer-model",
+ "typer-platform",
+ "typer-store",
  "typer-windows",
  "unic-langid",
 ]

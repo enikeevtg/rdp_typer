@@ -87,7 +87,7 @@ jobs:
         run: |
           bin=target/release/rdp-typer
           [ "${{ runner.os }}" = "Windows" ] && bin=target/release/rdp-typer.exe
-          run=("$bin" --smoke-test)
+          run=("$bin" --demo --smoke-test)
           [ "${{ runner.os }}" = "Linux" ] && run=(xvfb-run -a "${run[@]}")
           # Своя проверка таймаута: на macOS нет timeout
           "${run[@]}" > smoke.log 2>&1 &

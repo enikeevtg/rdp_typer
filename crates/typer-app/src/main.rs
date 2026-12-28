@@ -1,78 +1,63 @@
-//! RDP Typer: точка входа и главное окно.
+//! RDP Typer: точка входа.
+//!
+//! Режимы: обычный (настоящий бэкенд, `RDP_TYPER_DATA_DIR` меняет папку данных),
+//! `--demo` (фейки и временная папка с данными 0.1.0, настоящие данные не
+//! трогаются) и `--smoke-test` (выйти после двух кадров главного окна).
 
+mod demo;
+mod host;
 mod i18n;
+mod launch;
+mod ui;
+mod windows;
 
 use std::process;
 use std::time::Duration;
 
-use gpui::{
-    App, AppContext as _, Context, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Task,
-    TitlebarOptions, Window, WindowHandle, WindowOptions, div, px,
-};
-use gpui_component::{ActiveTheme as _, Root, Theme, TitleBar};
+use gpui::App;
+use gpui_component::Theme;
+use host::ModelHost;
 use i18n::{I18n, Lang};
+use launch::{Args, Launch};
 
 /// Сколько ждать первого кадра в `--smoke-test`, секунд.
 const SMOKE_TIMEOUT_SECS: u64 = 15;
-/// Число для примера склонения в главном окне.
-const SAMPLE_COUNT: u64 = 15_230;
-
-/// Содержимое главного окна.
-struct MainView {
-    i18n: I18n,
-}
-
-impl Render for MainView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                div()
-                    .text_size(px(28.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(self.i18n.tr("app-heading")),
-            )
-            .child(div().child(self.i18n.tr("app-tagline")))
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(self.i18n.chars_count(SAMPLE_COUNT)),
-            )
-    }
-}
 
 fn main() {
-    let smoke_test = std::env::args().skip(1).any(|arg| arg == "--smoke-test");
-    let lang = Lang::detect();
+    let args = Args::parse(std::env::args().skip(1));
+    let mut launch = Launch::prepare(args);
+    // Временная папка демо удаляется при выходе из приложения.
+    let temp = launch.temp.take();
+    let i18n = I18n::new(Lang::detect());
 
-    gpui_platform::application().run(move |cx: &mut App| {
+    let app = gpui_platform::application();
+    windows::on_reopen(&app);
+    app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::sync_system_appearance(None, cx);
+        let mut temp = temp;
+        cx.on_app_quit(move |_| {
+            drop(temp.take());
+            async {}
+        })
+        .detach();
+
+        let host = ModelHost::new(launch, i18n, cx);
+        windows::init(&host, cx);
+        let opened = windows::open_main(&host, cx);
 
         cx.spawn(async move |cx| {
-            let opened = cx.update(|cx| open_main_window(lang, cx));
-            let window = match opened.await {
-                Ok(window) => window,
-                Err(err) => {
-                    eprintln!("не удалось открыть окно: {err:#}");
-                    process::exit(1);
-                }
+            let Some(window) = opened.await else {
+                process::exit(1);
             };
-            cx.update(|cx| cx.activate(true));
-            if smoke_test {
+            if args.smoke_test {
+                let chats = cx.update(|cx| host.read(cx).model().rows().len());
                 // Ждём два кадра подряд: первый рисует окно, второй подтверждает, что отрисовка идёт.
                 let _ = cx.update(|cx| {
                     window.update(cx, |_, window, _| {
-                        window.on_next_frame(|window, _| {
-                            window.on_next_frame(|_, cx| {
-                                println!("smoke-test: ok");
+                        window.on_next_frame(move |window, _| {
+                            window.on_next_frame(move |_, cx| {
+                                println!("smoke-test: ok, чатов: {chats}");
                                 cx.quit();
                             });
                         });
@@ -87,22 +72,4 @@ fn main() {
         })
         .detach();
     });
-}
-
-/// Открывает главное окно.
-fn open_main_window(lang: Lang, cx: &mut App) -> Task<gpui::Result<WindowHandle<Root>>> {
-    let i18n = I18n::new(lang);
-    let title = i18n.tr("app-title");
-    let options = WindowOptions {
-        titlebar: Some(TitlebarOptions {
-            title: Some(title.into()),
-            ..TitleBar::title_bar_options()
-        }),
-        ..WindowOptions::default()
-    };
-    cx.open_window(options, |window, cx| {
-        Theme::sync_system_appearance(Some(window), cx);
-        let view = cx.new(|_| MainView { i18n });
-        cx.new(|cx| Root::new(view, window, cx))
-    })
 }
