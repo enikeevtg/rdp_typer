@@ -7,3 +7,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Фейки служб в памяти для тестов модели приложения.
+fakes = []
+
+[dependencies]
+typer-core.workspace = true
+thiserror.workspace = true

@@ -9,3 +9,46 @@ workspace = true
 
 [dependencies]
 typer-platform.workspace = true
+typer-core.workspace = true
+
+# Зависимости только для macOS. Версии те же, что в tools/typer-spike.
+[target.'cfg(target_os = "macos")'.dependencies]
+# Общие: все модули.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSString", "NSArray", "NSDictionary", "NSURL", "NSError", "NSObject", "NSNotification",
+    "NSRunLoop", "NSThread", "NSDate", "NSValue", "NSBundle", "NSOperation", "NSDistributedNotificationCenter",
+    "NSProcessInfo", "NSEnumerator", "NSData", "NSFileManager", "NSPathUtilities", "block2",
+] }
+block2 = "0.6"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "CFArray", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFRunLoop", "CFString", "CFMachPort",
+    "CFURL", "CFData", "CFDate", "CFCharacterSet", "CFBundle", "CFError", "CFPropertyList", "CFUUID", "objc2",
+] }
+
+# windows.rs, ax.rs: окна, меню «Окно», Accessibility, режим клавиатуры, сохранённые устройства.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSWorkspace", "NSRunningApplication", "NSApplication", "NSResponder", "NSMenu", "NSMenuItem",
+    "NSImage", "NSEvent", "NSPasteboard", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton",
+    "NSControl", "NSView", "NSCell", "NSFont", "NSColor", "NSAttributedString", "NSApplicationScripting",
+    "block2",
+] }
+objc2-application-services = { version = "0.3.2", default-features = false, features = [
+    "std", "HIServices", "AXUIElement", "AXValue", "AXError", "AXAttributeConstants", "AXActionConstants",
+    "AXRoleConstants", "AXNotificationConstants", "AXConstants", "AXValueConstants", "objc2-core-graphics",
+] }
+
+# typist.rs, hotkeys.rs: события CGEvent, CGEventTap, источник событий, проверка прав ввода.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow", "CGDirectDisplay",
+    "CGError", "CGGeometry",
+] }
+
+# secrets.rs: ключ в Связке ключей (служба local.rdptyper.credentials).
+security-framework = "3"
+
+# secrets.rs: UserAuth через LocalAuthentication.
+objc2-local-authentication = { version = "0.3.2", default-features = false, features = ["std", "LAContext", "LAError", "LAPublicDefines", "block2"] }
+
+# login_item.rs: SMAppService.
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "block2"] }
