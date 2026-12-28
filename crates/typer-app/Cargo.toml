@@ -1,0 +1,30 @@
+[package]
+name = "typer-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rdp-typer"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+typer-model.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+gpui_platform.workspace = true
+fluent-bundle.workspace = true
+unic-langid.workspace = true
+sys-locale.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+typer-macos.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+typer-windows.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+typer-linux.workspace = true

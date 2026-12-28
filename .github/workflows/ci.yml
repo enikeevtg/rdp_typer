@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [rust-0.2, master]
+  pull_request:
+  workflow_dispatch:
+
+# Новый запуск отменяет предыдущий для той же ветки/PR
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Сборка под macOS 13 (см. docs/rust-plan.md)
+  MACOSX_DEPLOYMENT_TARGET: "13.0"
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-deps
+      # Версия берётся из rust-toolchain.toml (stable + clippy + rustfmt)
+      - name: Установить Rust
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Системные зависимости (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/linux-deps
+
+      - name: Установить Rust
+        shell: bash
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Тесты
+        run: cargo test --workspace
+
+      - name: Сборка typer-app (release)
+        run: cargo build -p typer-app --release
+
+      # Linux: lavapipe — программный Vulkan, окно рисуется под Xvfb
+      - name: Выбрать lavapipe (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n1)
+          echo "lavapipe ICD: $icd"
+          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+          VK_ICD_FILENAMES="$icd" vulkaninfo --summary || true
+
+      - name: Smoke test
+        shell: bash
+        timeout-minutes: 3
+        run: |
+          bin=target/release/rdp-typer
+          [ "${{ runner.os }}" = "Windows" ] && bin=target/release/rdp-typer.exe
+          run=("$bin" --smoke-test)
+          [ "${{ runner.os }}" = "Linux" ] && run=(xvfb-run -a "${run[@]}")
+          # Своя проверка таймаута: на macOS нет timeout
+          "${run[@]}" > smoke.log 2>&1 &
+          pid=$!
+          for _ in $(seq 60); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "smoke-test: таймаут 60 с"
+            kill -9 "$pid" 2>/dev/null || true
+            cat smoke.log
+            exit 1
+          fi
+          status=0
+          wait "$pid" || status=$?
+          cat smoke.log
+          [ "$status" -eq 0 ] || { echo "код выхода $status"; exit 1; }
+          grep -q '^smoke-test: ok' smoke.log || { echo "нет 'smoke-test: ok'"; exit 1; }
+
+      - name: Артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: rdp-typer-${{ runner.os }}
+          path: |
+            target/release/rdp-typer
+            target/release/rdp-typer.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,58 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/typer-core",
+    "crates/typer-store",
+    "crates/typer-model",
+    "crates/typer-platform",
+    "crates/typer-macos",
+    "crates/typer-windows",
+    "crates/typer-linux",
+    "crates/typer-app",
+]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+# Внутренние крейты.
+[workspace.dependencies]
+typer-core = { path = "crates/typer-core" }
+typer-store = { path = "crates/typer-store" }
+typer-model = { path = "crates/typer-model" }
+typer-platform = { path = "crates/typer-platform" }
+typer-macos = { path = "crates/typer-macos" }
+typer-windows = { path = "crates/typer-windows" }
+typer-linux = { path = "crates/typer-linux" }
+
+# GPUI и gpui-component берутся с crates.io строго по версии: gpui-component 1.2.0
+# требует gpui =0.3.0. Обновляются вместе, отдельным коммитом.
+gpui = "=0.3.0"
+gpui-component = "=1.2.0"
+# Выбор бэкенда GPUI для текущей ОС. Включённая везде `runtime_shaders` (она
+# действует только на macOS) компилирует шейдеры Metal при запуске, поэтому
+# сборке не нужен компилятор `metal` из Xcode: он есть не в каждой установке
+# и не на каждом раннере. Linux: только X11 (включая XWayland), как в плане.
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders", "x11"] }
+
+# Локализация.
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+sys-locale = "0.3"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_precision_loss = "allow"
+
+# Зависимости на нижние крейты появляются раньше их использования (каркас).
+[workspace.lints.cargo]
+unused_dependencies = "allow"

@@ -1,0 +1,18 @@
+name: Системные зависимости Linux
+description: Пакеты для сборки GPUI и запуска под Xvfb с программным Vulkan (lavapipe)
+runs:
+  using: composite
+  steps:
+    - name: Установить пакеты apt
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential clang lld cmake pkg-config \
+          libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+          libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+          libxcb-xfixes0-dev libxcb-xkb-dev libxcb-randr0-dev libxcb-xinput-dev \
+          libfontconfig-dev libfreetype-dev libssl-dev libzstd-dev \
+          libasound2-dev libglib2.0-dev \
+          libvulkan1 libvulkan-dev mesa-vulkan-drivers vulkan-tools \
+          xvfb xauth
