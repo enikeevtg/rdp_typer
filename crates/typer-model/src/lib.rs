@@ -57,7 +57,7 @@ mod tests;
 
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use delivery::{LongTextConfirmation, ResumeReview};
-pub use error::{BlockReason, ModelError, StartupIssue};
+pub use error::{BlockReason, ModelError, StartupIssue, StorageIssue};
 pub use event::{EventQueue, EventSink, ModelEvent, OpId, UiRequest};
 pub use localizer::{Localizer, RussianReasons};
 pub use model::{AppModel, CONNECT_TIMEOUT, StartOptions, TICK_INTERVAL};

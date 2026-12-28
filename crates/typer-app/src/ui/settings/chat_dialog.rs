@@ -12,7 +12,7 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::dialog::DialogFooter;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_component::{Sizable as _, WindowExt as _};
+use gpui_component::{IconName, Sizable as _, WindowExt as _};
 use typer_core::{ChatSettings, ConnectionMethod, WINDOWS_APP_CLIENT_ID};
 use uuid::Uuid;
 
@@ -182,9 +182,10 @@ impl ChatSettingsView {
                 i18n.tr("settings-connection-file"),
             );
             let picker = Button::new("connection-method")
-                .label(format!("{current} ⌄"))
+                .label(current)
                 .small()
                 .outline()
+                .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
                     let item = |label: &str, value: ConnectionMethod| {
                         let entity = entity.clone();
@@ -232,7 +233,7 @@ impl ChatSettingsView {
             if file_path.is_some() {
                 controls = controls.child(
                     Button::new("clear-file")
-                        .label("×")
+                        .icon(IconName::Close)
                         .small()
                         .ghost()
                         .tooltip(i18n.tr("settings-file-clear"))

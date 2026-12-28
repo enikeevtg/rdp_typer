@@ -36,28 +36,6 @@ pub fn message_date(i18n: &I18n, date: &Date, offset: FixedOffset) -> String {
     )
 }
 
-/// «~40 с», «~2 мин 5 с». Нужна окнам подтверждения; в чате пока не используется.
-#[allow(dead_code)]
-pub fn duration(i18n: &I18n, seconds: f64) -> String {
-    // Оценка в секундах всегда положительна и мала: усечение безопасно.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let total = (seconds.max(0.0).ceil() as u64).max(1);
-    let (minutes, rest) = (total / 60, total % 60);
-    if minutes == 0 {
-        i18n.tr_with("chat-duration-seconds", [("seconds", total.to_string().into())])
-    } else if rest == 0 {
-        i18n.tr_with("chat-duration-minutes", [("minutes", minutes.to_string().into())])
-    } else {
-        i18n.tr_with(
-            "chat-duration-minutes-seconds",
-            [
-                ("minutes", minutes.to_string().into()),
-                ("seconds", rest.to_string().into()),
-            ],
-        )
-    }
-}
-
 /// Отметка сообщения без сохранения: «••• 24 символа».
 pub fn secret(i18n: &I18n, length: usize) -> String {
     i18n.tr_with("chat-secret", [("chars", i18n.chars_count(length as u64).into())])
@@ -100,16 +78,6 @@ mod tests {
         assert_eq!(i18n.chars_count(11), "11 символов");
         assert_eq!(secret(&i18n, 6), "••• 6 символов");
         assert_eq!(secret(&en(), 1), "••• 1 character");
-    }
-
-    #[test]
-    fn duration_formats() {
-        let i18n = ru();
-        assert_eq!(duration(&i18n, 0.2), "~1 с");
-        assert_eq!(duration(&i18n, 40.0), "~40 с");
-        assert_eq!(duration(&i18n, 60.0), "~1 мин");
-        assert_eq!(duration(&i18n, 125.0), "~2 мин 5 с");
-        assert_eq!(duration(&en(), 125.0), "~2 min 5 s");
     }
 
     #[test]

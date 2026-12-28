@@ -5,10 +5,11 @@
 //! один раз при отпускании кнопки.
 
 use gpui::{
-    AppContext as _, Context, CursorStyle, DragMoveEvent, Empty, Entity, InteractiveElement as _, IntoElement,
-    MouseButton, MouseUpEvent, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    AppContext as _, Context, CursorStyle, DragMoveEvent, Empty, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseUpEvent, ParentElement as _, Render, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
+use gpui_component::input::Escape;
 use typer_model::UiPrefs;
 
 use crate::host::ModelHost;
@@ -35,6 +36,8 @@ pub struct MainWindow {
     sidebar: Entity<Sidebar>,
     chat: Entity<ChatView>,
     dialogs: Entity<DialogsHost>,
+    /// Фокус окна: без него Escape не дойдёт, если щёлкнули мимо поля.
+    focus: FocusHandle,
     /// Ширина колонки в ходе перетаскивания.
     dragging_width: Option<f64>,
 }
@@ -42,13 +45,23 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(host: Entity<ModelHost>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         observe_host(&host, cx);
+        let focus = cx.focus_handle();
+        // Поле ввода чата перехватит фокус само, когда понадобится.
+        focus.focus(window, cx);
         Self {
             sidebar: cx.new(|cx| Sidebar::new(host.clone(), window, cx)),
             chat: cx.new(|cx| ChatView::new(host.clone(), window, cx)),
             dialogs: cx.new(|cx| DialogsHost::new(host.clone(), window, cx)),
             host,
+            focus,
             dragging_width: None,
         }
+    }
+
+    /// Escape где угодно в главном окне снимает выбор чата, как в Swift.
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.host
+            .update(cx, |host, cx| host.act(cx, typer_model::AppModel::clear_chat_selection));
     }
 
     fn finish_drag(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -74,6 +87,13 @@ impl Render for MainWindow {
         let mut root = div()
             .id("main-window")
             .size_full()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &Escape, _window, cx| this.clear_selection(cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    this.clear_selection(cx);
+                }
+            }))
             .flex()
             .bg(theme::window_background(cx))
             .text_color(theme::text(cx))

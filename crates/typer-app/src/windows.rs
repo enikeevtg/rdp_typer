@@ -4,9 +4,6 @@
 //! трее остаётся), закрытие главного окна не завершает его, значок в Dock
 //! открывает главное окно, выход — «Выйти» в меню или в меню значка.
 
-// Каркас: часть API нужна только экранам, которые появятся позже.
-#![allow(dead_code)]
-
 use gpui::{
     App, AppContext as _, Application, Bounds, Entity, Global, KeyBinding, Menu, MenuItem, Task, TitlebarOptions,
     WindowBounds, WindowHandle, WindowOptions, actions, px, size,
@@ -16,6 +13,7 @@ use gpui_component::Root;
 use crate::host::ModelHost;
 use crate::ui::main_window::MainWindow;
 use crate::ui::settings::SettingsView;
+use crate::ui::theme;
 
 actions!(rdp_typer, [Quit, OpenSettings]);
 
@@ -137,7 +135,7 @@ fn show(kind: Kind, host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<Windo
     };
     let host = host.clone();
     let opened = cx.open_window(options, move |window, cx| {
-        gpui_component::Theme::sync_system_appearance(Some(window), cx);
+        theme::sync_appearance(Some(window), cx);
         let view: gpui::AnyView = match kind {
             Kind::Main => cx.new(|cx| MainWindow::new(host, window, cx)).into(),
             Kind::Settings => cx.new(|cx| SettingsView::new(host, window, cx)).into(),

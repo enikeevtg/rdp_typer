@@ -22,6 +22,8 @@ typer-model.workspace = true
 typer-platform = { workspace = true, features = ["fakes"] }
 gpui.workspace = true
 gpui-component.workspace = true
+# Встроенные значки Lucide для `IconName` (источник ресурсов приложения).
+gpui-kit-assets = "=1.2.0"
 gpui_platform.workspace = true
 fluent-bundle.workspace = true
 unic-langid.workspace = true
@@ -35,6 +37,14 @@ fluent-syntax = "0.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 typer-macos.workspace = true
+# Физический код клавиши из текущего события (запись сочетаний на любой раскладке).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "NSApplication", "NSEvent", "NSResponder",
+] }
+# Запуск при входе в систему: текущее событие Apple Events.
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSAppleEventManager", "NSAppleEventDescriptor", "objc2-core-services",
+] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 typer-windows.workspace = true

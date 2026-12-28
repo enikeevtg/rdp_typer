@@ -10,10 +10,6 @@
 //!
 //! События бэкенда и такт модели идут внутри: сюда их не нужно вызывать.
 
-// Каркас: часть API нужна только экранам, которые появятся позже.
-#![allow(dead_code)]
-
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, ClipboardItem, Context, Entity, WeakEntity};
@@ -27,8 +23,6 @@ use crate::windows;
 pub struct ModelHost {
     model: AppModel,
     i18n: I18n,
-    directory: PathBuf,
-    demo: bool,
     /// Временная папка демо живёт, пока живёт хозяин.
     _temp: Option<TempDir>,
 }
@@ -52,7 +46,6 @@ impl ModelHost {
             backend,
             directory,
             temp,
-            demo,
         } = launch;
         let model = AppModel::start(&directory, backend, sink, options);
         cx.new(|cx| {
@@ -87,8 +80,6 @@ impl ModelHost {
             let mut host = Self {
                 model,
                 i18n,
-                directory,
-                demo,
                 _temp: temp,
             };
             // Модель могла попросить окно ещё при запуске.
@@ -103,15 +94,6 @@ impl ModelHost {
 
     pub fn i18n(&self) -> &I18n {
         &self.i18n
-    }
-
-    /// Папка данных (в демо — временная).
-    pub fn data_directory(&self) -> &Path {
-        &self.directory
-    }
-
-    pub fn is_demo(&self) -> bool {
-        self.demo
     }
 
     /// Действие над моделью: выполняет `f`, затем забирает запросы модели и

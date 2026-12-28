@@ -10,6 +10,58 @@ use crate::demo;
 /// Переменная окружения со своей папкой данных (не в режиме `--demo`).
 pub const DATA_DIR_ENV: &str = "RDP_TYPER_DATA_DIR";
 
+/// Переменная демо: какую поверхность открыть при старте (только с `--demo`).
+pub const DEMO_OPEN_ENV: &str = "RDP_TYPER_DEMO_OPEN";
+/// Переменная демо: `light` или `dark` вместо вида системы (только с `--demo`).
+pub const DEMO_APPEARANCE_ENV: &str = "RDP_TYPER_APPEARANCE";
+
+/// Поверхность, которую демо открывает сразу, для проверки глазами.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoOpen {
+    Settings,
+    ChatSettings,
+    Pinned,
+    Confirm,
+}
+
+impl DemoOpen {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "settings" => Some(Self::Settings),
+            "chat-settings" => Some(Self::ChatSettings),
+            "pinned" => Some(Self::Pinned),
+            "confirm" => Some(Self::Confirm),
+            _ => None,
+        }
+    }
+}
+
+/// Приложение запущено при входе в систему. Swift смотрит на текущее событие
+/// Apple Events: `oapp` со свойством `lgit` (`keyAELaunchedAsLogInItem`).
+/// Звать надо из колбэка запуска, пока событие ещё текущее.
+#[cfg(target_os = "macos")]
+pub fn launched_at_login() -> bool {
+    use objc2_foundation::NSAppleEventManager;
+    // Четырёхсимвольные коды из AppleEvents.h.
+    const OPEN_APPLICATION: u32 = u32::from_be_bytes(*b"oapp");
+    const PROP_DATA: u32 = u32::from_be_bytes(*b"prdt");
+    const LAUNCHED_AS_LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit");
+    let manager = NSAppleEventManager::sharedAppleEventManager();
+    let Some(event) = manager.currentAppleEvent() else {
+        return false;
+    };
+    event.eventID() == OPEN_APPLICATION
+        && event
+            .paramDescriptorForKeyword(PROP_DATA)
+            .is_some_and(|data| data.enumCodeValue() == LAUNCHED_AS_LOGIN_ITEM)
+}
+
+/// На остальных ОС автозапуск не отличается от обычного: окно открывается всегда.
+#[cfg(not(target_os = "macos"))]
+pub fn launched_at_login() -> bool {
+    false
+}
+
 /// Параметры командной строки.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Args {
@@ -37,7 +89,6 @@ pub struct Launch {
     pub directory: PathBuf,
     /// Временная папка демо: живёт, пока жив `Launch`.
     pub temp: Option<TempDir>,
-    pub demo: bool,
 }
 
 impl Launch {
@@ -59,7 +110,6 @@ impl Launch {
             backend: real_backend(),
             directory,
             temp: None,
-            demo: false,
         }
     }
 }
@@ -76,6 +126,15 @@ fn real_backend() -> Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn demo_open_names() {
+        assert_eq!(DemoOpen::parse("settings"), Some(DemoOpen::Settings));
+        assert_eq!(DemoOpen::parse("chat-settings"), Some(DemoOpen::ChatSettings));
+        assert_eq!(DemoOpen::parse(" pinned "), Some(DemoOpen::Pinned));
+        assert_eq!(DemoOpen::parse("confirm"), Some(DemoOpen::Confirm));
+        assert_eq!(DemoOpen::parse("x"), None);
+    }
 
     fn parse(list: &[&str]) -> Args {
         Args::parse(list.iter().map(|s| (*s).to_owned()))

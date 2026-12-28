@@ -13,7 +13,6 @@
 //! - Поле ввода: черновик хранится в модели. `TextareaState` → модель по
 //!   событию `Change`, модель → поле при расхождении (вставка из истории,
 //!   очистка после подтверждения фокуса, смена чата).
-//! - Escape очищает выбор чата, пока фокус внутри окна чата.
 
 // Отрисовка — длинные цепочки элементов; замыкания над моделью читаются яснее вызовов методов.
 #![allow(
@@ -36,19 +35,19 @@ use std::time::Duration;
 
 use chrono::FixedOffset;
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListState, Modifiers, MouseButton,
-    ParentElement as _, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, list, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ListAlignment, ListState, Modifiers, MouseButton, ParentElement as _, Render,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
+    prelude::FluentBuilder as _, px, relative,
 };
-use gpui_component::ActiveTheme as _;
-use gpui_component::input::{Escape, InputEvent, Textarea, TextareaState};
+use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::scroll::Scrollbar;
 use gpui_component::tooltip::Tooltip;
 use typer_core::DeliveryResult;
 use typer_model::{
-    Banners, ChatHeader, HistoryItem, HistoryView, InputView, PinnedPanel, PinnedPreview, TypingBanner, WindowStatus,
+    Banners, ChatHeader, HistoryItem, HistoryView, InputView, PinnedPanel, PinnedPreview, StorageIssue, TypingBanner,
+    WindowStatus,
 };
 use uuid::Uuid;
 
@@ -86,8 +85,6 @@ pub struct ChatView {
     host: Entity<ModelHost>,
     input: Entity<TextareaState>,
     list: ListState,
-    /// Фокус окна чата: без него Escape не дойдёт, если щёлкнули мимо поля.
-    focus: FocusHandle,
     /// Чат, который сейчас показан.
     chat_id: Option<Uuid>,
     history: Option<HistoryView>,
@@ -120,7 +117,6 @@ impl ChatView {
             host,
             input,
             list: ListState::new(0, ListAlignment::Bottom, px(600.0)),
-            focus: cx.focus_handle(),
             chat_id: None,
             history: None,
             offset: texts::local_offset(),
@@ -314,10 +310,6 @@ impl ChatView {
         }
         cx.notify();
     }
-
-    fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.act(cx, typer_model::AppModel::clear_chat_selection);
-    }
 }
 
 // MARK: Мелкие элементы
@@ -371,7 +363,7 @@ fn text_button(
         .rounded(theme::radius_sm())
         .border_1()
         .border_color(theme::border(cx))
-        .bg(cx.theme().background)
+        .bg(theme::window_background(cx))
         .text_color(theme::text(cx))
         .text_size(theme::text_body())
         .cursor_pointer()
@@ -410,14 +402,7 @@ impl Render for ChatView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::window_background(cx))
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Escape, _window, cx| this.clear_selection(cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.clear_selection(cx);
-                }
-            }));
+            .bg(theme::window_background(cx));
         let Some(chat_id) = self.chat_id else {
             return root
                 .child(banners)
@@ -681,8 +666,12 @@ impl ChatView {
         }
 
         let mut problems: Vec<String> = startup.iter().map(|i| localize::startup_issue(i18n, i)).collect();
-        problems.extend(chat_storage_issue);
-        problems.extend(settings_storage_issue);
+        problems.extend(
+            chat_storage_issue
+                .into_iter()
+                .chain(settings_storage_issue)
+                .map(|text| i18n.storage_issue(&StorageIssue::parse(&text))),
+        );
         for (n, text) in problems.into_iter().enumerate() {
             column = column.child(Self::error_banner(
                 ElementId::from(("chat-problem", n)),
@@ -870,7 +859,7 @@ impl ChatView {
                             .px(px(11.0))
                             .py(px(4.0))
                             .rounded_full()
-                            .bg(cx.theme().muted)
+                            .bg(theme::muted_background(cx))
                             .text_size(theme::text_caption())
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme::muted_text(cx))
@@ -1199,8 +1188,7 @@ impl ChatView {
             .items_center()
             .justify_center()
             .rounded_full()
-            // Системный синий, как в Swift: акцент темы gpui-component в тёмной теме белый.
-            .bg(gpui::rgb(0x0A_84FF))
+            .bg(theme::accent(cx))
             .when(enabled, |d| d.cursor_pointer())
             .when(!enabled, |d| d.opacity(0.5))
             .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -1210,7 +1198,7 @@ impl ChatView {
                     this.send(false, cx);
                 }
             }))
-            .child(icons::icon(icons::SEND).size_4().text_color(gpui::white()))
+            .child(icons::icon(icons::SEND).size_4().text_color(theme::on_accent(cx)))
     }
 }
 

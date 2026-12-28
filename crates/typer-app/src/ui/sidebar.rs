@@ -12,11 +12,11 @@ use gpui::{
     MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     px,
 };
-use gpui_component::button::{ButtonVariant, Toggle, ToggleGroup};
+use gpui_component::button::ButtonVariant;
 use gpui_component::dialog::AlertDialog;
 use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::tooltip::Tooltip;
-use gpui_component::{Icon, Sizable as _, StyledExt as _, WindowExt as _};
+use gpui_component::{Icon, StyledExt as _, WindowExt as _};
 use typer_core::CredentialSession;
 use typer_model::{SidebarEmpty, SidebarFilter, SidebarRow, SidebarView, WindowStatus};
 use uuid::Uuid;
@@ -188,25 +188,35 @@ impl Sidebar {
             (SidebarFilter::Closed, "sidebar-filter-closed"),
         ];
         let this = cx.entity();
+        // Три сегмента одной ширины; выбранный залит акцентом, как в Swift.
         div().flex_none().p(theme::space_sm()).child(
-            ToggleGroup::new("sidebar-filter")
-                .segmented()
-                .single()
-                .small()
+            div()
                 .w_full()
-                .children(
-                    options
-                        .iter()
-                        .map(|&(value, key)| Toggle::new(key).label(i18n.tr(key)).checked(value == filter).flex_1())
-                        .collect::<Vec<_>>(),
-                )
-                .on_click(move |checked: &Vec<bool>, _, cx| {
-                    // Повторный щелчок по выбранному сегменту не снимает выбор.
-                    if let Some(i) = checked.iter().position(|&c| c) {
-                        let value = options[i].0;
-                        this.update(cx, |this, cx| this.set_filter(value, cx));
+                .flex()
+                .rounded(theme::radius_sm())
+                .bg(theme::border(cx))
+                .p(px(2.0))
+                .children(options.into_iter().map(|(value, key)| {
+                    let this = this.clone();
+                    let item = div()
+                        .id(key)
+                        .flex_1()
+                        .flex_basis(px(0.0))
+                        .min_w_0()
+                        .py(px(3.0))
+                        .flex()
+                        .justify_center()
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .text_size(theme::text_body())
+                        .child(i18n.tr(key))
+                        .on_click(move |_, _, cx| this.update(cx, |this, cx| this.set_filter(value, cx)));
+                    if value == filter {
+                        item.bg(theme::accent(cx)).text_color(theme::on_accent(cx))
+                    } else {
+                        item.text_color(theme::text(cx))
                     }
-                }),
+                })),
         )
     }
 

@@ -15,7 +15,6 @@ use std::process;
 use std::time::Duration;
 
 use gpui::App;
-use gpui_component::Theme;
 use host::ModelHost;
 use i18n::{I18n, Lang};
 use launch::{Args, Launch};
@@ -30,11 +29,20 @@ fn main() {
     let temp = launch.temp.take();
     let i18n = I18n::new(Lang::detect());
 
-    let app = gpui_platform::application();
+    let app = gpui_platform::application().with_assets(gpui_kit_assets::Assets);
     windows::on_reopen(&app);
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
-        Theme::sync_system_appearance(None, cx);
+        ui::theme::install(cx);
+        if args.demo
+            && let Some(mode) = std::env::var(launch::DEMO_APPEARANCE_ENV)
+                .ok()
+                .as_deref()
+                .and_then(ui::theme::parse_mode)
+        {
+            ui::theme::force_mode(mode, cx);
+        }
+        ui::theme::sync_appearance(None, cx);
         let mut temp = temp;
         cx.on_app_quit(move |_| {
             drop(temp.take());
@@ -44,12 +52,20 @@ fn main() {
 
         let host = ModelHost::new(launch, i18n, cx);
         windows::init(&host, cx);
-        let opened = windows::open_main(&host, cx);
+        // Как в Swift: при входе в систему окно открывается, только если нужно выдать разрешения.
+        let permissions_granted = host.read(cx).model().permissions().all_granted();
+        let show_main = !launch::launched_at_login() || !permissions_granted || args.smoke_test;
+        let opened = show_main.then(|| windows::open_main(&host, cx));
+        let demo_open = args.demo.then(demo::requested_surface).flatten();
 
         cx.spawn(async move |cx| {
+            let Some(opened) = opened else { return };
             let Some(window) = opened.await else {
                 process::exit(1);
             };
+            if let Some(open) = demo_open {
+                cx.update(|cx| demo::open_surface(open, &host, window, cx));
+            }
             if args.smoke_test {
                 let chats = cx.update(|cx| host.read(cx).model().rows().len());
                 // Ждём два кадра подряд: первый рисует окно, второй подтверждает, что отрисовка идёт.

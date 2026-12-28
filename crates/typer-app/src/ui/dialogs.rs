@@ -12,9 +12,6 @@
 //!
 //! Enter подтверждает, Escape отменяет: так ведут себя диалоги `gpui-component`.
 
-// Публичные функции подключают чат и список (U1b), пока они не вызываются.
-#![allow(dead_code)]
-
 mod format;
 
 use std::cell::Cell;
@@ -27,7 +24,7 @@ use gpui::{
 use gpui_component::button::Button;
 use gpui_component::dialog::{DialogButtonProps, DialogId};
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
-use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _};
+use gpui_component::{Disableable as _, WindowExt as _};
 use typer_core::Date;
 use typer_model::{LongTextConfirmation, PinnedPreview, ResumeReview};
 use uuid::Uuid;
@@ -243,7 +240,7 @@ impl Render for ResumeBody {
             column = column.child(
                 div()
                     .text_size(theme::text_body())
-                    .text_color(cx.theme().warning)
+                    .text_color(theme::warning(cx))
                     .child(format!("⚠ {}", i18n.tr("dialogs-resume-unknown-settings"))),
             );
         }
@@ -351,7 +348,7 @@ impl Render for PinnedBody {
                 .px(theme::space_md())
                 .rounded(theme::radius_sm())
                 .cursor_pointer()
-                .hover(|style| style.bg(cx.theme().list_hover))
+                .hover(|style| style.bg(theme::hover_background(cx)))
                 .child(
                     div()
                         .text_size(theme::text_body())

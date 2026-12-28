@@ -59,9 +59,6 @@ chat-date =
         [11] ноября
        *[12] декабря
     } { $year } г.
-chat-duration-seconds = ~{ $seconds } с
-chat-duration-minutes = ~{ $minutes } мин
-chat-duration-minutes-seconds = ~{ $minutes } мин { $seconds } с
 
 # Поле ввода.
 chat-input-placeholder = Текст для набора

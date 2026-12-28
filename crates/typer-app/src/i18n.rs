@@ -1,13 +1,10 @@
 //! Локализация на Fluent: выбор языка, сообщения с аргументами, числа по языку.
 
-// Каркас: часть API нужна только экранам, которые появятся позже.
-#![allow(dead_code)]
-
 use std::sync::Arc;
 
 use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
-use typer_model::Localizer;
+use typer_model::{Localizer, StorageIssue};
 use typer_platform::{StopReason, TypingError};
 use unic_langid::LanguageIdentifier;
 
@@ -145,6 +142,24 @@ impl I18n {
         args.set("count", FluentValue::from(count));
         args.set("formatted", format_number(self.inner.lang, count));
         self.tr_args("chars-count", Some(&args))
+    }
+
+    /// Текст проблемы файла данных на языке интерфейса.
+    pub fn storage_issue(&self, issue: &StorageIssue) -> String {
+        match issue {
+            StorageIssue::Recovered { backup } => {
+                self.tr_with("storage-issue-recovered", [("file", backup.as_str().into())])
+            }
+            StorageIssue::Read { file, message } => self.tr_with(
+                "storage-issue-read",
+                [("file", file.as_str().into()), ("message", message.as_str().into())],
+            ),
+            StorageIssue::Write { file, message } => self.tr_with(
+                "storage-issue-write",
+                [("file", file.as_str().into()), ("message", message.as_str().into())],
+            ),
+            StorageIssue::Other(text) => text.clone(),
+        }
     }
 
     /// Надписи меню значка в строке меню или трее.
@@ -329,6 +344,25 @@ mod tests {
         assert_eq!(i18n.chars_count(1), "1 character");
         assert_eq!(i18n.chars_count(2), "2 characters");
         assert_eq!(i18n.chars_count(15230), "15,230 characters");
+    }
+
+    #[test]
+    fn storage_issues_are_localized() {
+        let ru = I18n::new(Lang::Ru);
+        let en = I18n::new(Lang::En);
+        let write = StorageIssue::Write {
+            file: "chats.json".into(),
+            message: "disk full".into(),
+        };
+        assert_eq!(ru.storage_issue(&write), "Не удалось сохранить «chats.json». disk full");
+        assert_eq!(en.storage_issue(&write), "Could not save “chats.json”. disk full");
+        let recovered = StorageIssue::parse("Повреждённый файл сохранён как «chats.json.broken».");
+        assert_eq!(
+            ru.storage_issue(&recovered),
+            "Повреждённый файл сохранён как «chats.json.broken»."
+        );
+        assert!(en.storage_issue(&recovered).contains("chats.json.broken"));
+        assert_eq!(en.storage_issue(&StorageIssue::Other("x".into())), "x");
     }
 
     #[test]

@@ -2,11 +2,76 @@
 //! экраны выглядели одинаково (образец — docs/screenshots/main-window.png).
 //! Цвета берутся из активной темы, светлой или тёмной.
 
-// Каркас: часть помощников понадобится экранам позже.
-#![allow(dead_code)]
+use std::rc::Rc;
 
-use gpui::{App, Div, Hsla, Pixels, Styled as _, div, px};
-use gpui_component::ActiveTheme as _;
+use gpui::{App, Div, Global, Hsla, Pixels, Styled as _, Window, div, px};
+use gpui_component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode};
+
+/// Акцент и выделение для одной темы: системный синий macOS.
+struct Palette {
+    accent: &'static str,
+    selection: &'static str,
+    list_active: &'static str,
+}
+
+const LIGHT: Palette = Palette {
+    accent: "#007AFF",
+    selection: "#007AFF40",
+    list_active: "#00000014",
+};
+const DARK: Palette = Palette {
+    accent: "#0A84FF",
+    selection: "#0A84FF59",
+    list_active: "#FFFFFF1F",
+};
+
+/// Принудительный вид (только демо: `RDP_TYPER_APPEARANCE`), иначе системный.
+struct ForcedMode(ThemeMode);
+
+impl Global for ForcedMode {}
+
+/// Разбор `light` или `dark`.
+pub fn parse_mode(text: &str) -> Option<ThemeMode> {
+    match text.trim().to_lowercase().as_str() {
+        "light" => Some(ThemeMode::Light),
+        "dark" => Some(ThemeMode::Dark),
+        _ => None,
+    }
+}
+
+/// Запоминает принудительный вид для всех окон.
+pub fn force_mode(mode: ThemeMode, cx: &mut App) {
+    cx.set_global(ForcedMode(mode));
+}
+
+/// Применяет вид: принудительный или системный.
+pub fn sync_appearance(window: Option<&mut Window>, cx: &mut App) {
+    match cx.try_global::<ForcedMode>().map(|forced| forced.0) {
+        Some(mode) => Theme::change(mode, window, cx),
+        None => Theme::sync_system_appearance(window, cx),
+    }
+}
+
+fn tinted(config: &ThemeConfig, palette: &Palette) -> ThemeConfig {
+    let mut config = config.clone();
+    let colors: &mut ThemeConfigColors = &mut config.colors;
+    colors.primary = Some(palette.accent.into());
+    colors.primary_foreground = Some("#FFFFFF".into());
+    colors.ring = Some(palette.accent.into());
+    colors.selection = Some(palette.selection.into());
+    colors.list_active = Some(palette.list_active.into());
+    config
+}
+
+/// Подменяет акцент светлой и тёмной тем `gpui-component` (в тёмной он почти
+/// белый, а выделение тёмно-синее). Звать после `gpui_component::init` и до
+/// выбора режима: смена режима подхватывает эти настройки.
+pub fn install(cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.light_theme = Rc::new(tinted(&theme.light_theme, &LIGHT));
+        theme.dark_theme = Rc::new(tinted(&theme.dark_theme, &DARK));
+    });
+}
 
 // Отступы.
 pub fn space_xs() -> Pixels {
@@ -31,10 +96,6 @@ pub fn radius_sm() -> Pixels {
 }
 pub fn radius_md() -> Pixels {
     px(10.0)
-}
-/// Пузырь сообщения.
-pub fn radius_bubble() -> Pixels {
-    px(16.0)
 }
 
 // Размеры текста.
@@ -73,6 +134,22 @@ pub fn muted_text(cx: &App) -> Hsla {
 pub fn accent(cx: &App) -> Hsla {
     cx.theme().primary
 }
+/// Текст и значки поверх акцента.
+pub fn on_accent(cx: &App) -> Hsla {
+    cx.theme().primary_foreground
+}
+/// Фон полей, кнопок и закрытых пузырей: нейтральная заливка темы.
+pub fn muted_background(cx: &App) -> Hsla {
+    cx.theme().muted
+}
+/// Фон карточек настроек.
+pub fn card_background(cx: &App) -> Hsla {
+    cx.theme().secondary.opacity(0.55)
+}
+/// Заливка элементов управления (поле записи сочетания).
+pub fn control_background(cx: &App) -> Hsla {
+    cx.theme().secondary
+}
 /// Фон выбранной строки списка.
 pub fn selected_background(cx: &App) -> Hsla {
     cx.theme().list_active
@@ -99,7 +176,6 @@ pub fn danger(cx: &App) -> Hsla {
 /// Вид полосы над историей.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    Info,
     Warning,
     Danger,
 }
@@ -107,7 +183,6 @@ pub enum Tone {
 /// Цвет текста и фон полосы по виду.
 pub fn tone_colors(tone: Tone, cx: &App) -> (Hsla, Hsla) {
     let base = match tone {
-        Tone::Info => cx.theme().primary,
         Tone::Warning => cx.theme().warning,
         Tone::Danger => cx.theme().danger,
     };

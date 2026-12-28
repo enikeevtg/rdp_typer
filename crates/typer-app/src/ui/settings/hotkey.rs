@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use gpui::Modifiers;
+use gpui::{Keystroke, Modifiers};
 use typer_core::{HotKey, Modifier, Platform};
 
 /// Модификаторы события GPUI в модификаторы сочетания (⌘ и клавиша Win — `Super`).
@@ -24,6 +24,76 @@ pub fn modifiers_of(modifiers: Modifiers) -> BTreeSet<Modifier> {
     out
 }
 
+/// Имя клавиши записываемого сочетания (в раскладке US: `V`, `Grave`, `F5`).
+///
+/// Бэкенд регистрирует сочетания по физической клавише, поэтому имя не должно
+/// зависеть от раскладки. GPUI отдаёт только символ раскладки (`key`), без кода
+/// клавиши, поэтому на macOS код берётся из текущего события AppKit (его же
+/// обрабатывает GPUI) и переводится в имя по ANSI-таблице хранилища. Если кода
+/// нет (другие ОС, событие не нашлось), имя ищется по символу GPUI, а буквы
+/// ЙЦУКЕН переводятся в клавиши на тех же местах.
+pub fn recorded_key_name(keystroke: &Keystroke) -> Option<String> {
+    physical_key_name().or_else(|| key_name(&keystroke.key))
+}
+
+#[cfg(target_os = "macos")]
+fn physical_key_name() -> Option<String> {
+    use objc2_app_kit::{NSApplication, NSEventType};
+    use objc2_foundation::MainThreadMarker;
+    let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+    let event = app.currentEvent()?;
+    if event.r#type() != NSEventType::KeyDown {
+        return None;
+    }
+    typer_store::keycodes::key_name(u32::from(event.keyCode())).map(str::to_owned)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn physical_key_name() -> Option<String> {
+    None
+}
+
+/// Клавиша US-раскладки на месте буквы ЙЦУКЕН (русская и украинская раскладки).
+fn cyrillic_key(c: char) -> Option<&'static str> {
+    Some(match c {
+        'й' => "Q",
+        'ц' => "W",
+        'у' => "E",
+        'к' => "R",
+        'е' => "T",
+        'н' => "Y",
+        'г' => "U",
+        'ш' => "I",
+        'щ' => "O",
+        'з' => "P",
+        'х' => "LeftBracket",
+        'ъ' | 'ї' => "RightBracket",
+        'ф' => "A",
+        'ы' | 'і' => "S",
+        'в' => "D",
+        'а' => "F",
+        'п' => "G",
+        'р' => "H",
+        'о' => "J",
+        'л' => "K",
+        'д' => "L",
+        'ж' => "Semicolon",
+        'э' | 'є' => "Quote",
+        'ґ' => "Backslash",
+        'я' => "Z",
+        'ч' => "X",
+        'с' => "C",
+        'м' => "V",
+        'и' => "B",
+        'т' => "N",
+        'ь' => "M",
+        'б' => "Comma",
+        'ю' => "Period",
+        'ё' => "Grave",
+        _ => return None,
+    })
+}
+
 /// Имя клавиши GPUI (`"v"`, `"enter"`, `"f5"`, `"-"`) в имя клавиши настроек.
 /// `None` — клавиша для сочетания не годится.
 pub fn key_name(gpui_key: &str) -> Option<String> {
@@ -32,6 +102,9 @@ pub fn key_name(gpui_key: &str) -> Option<String> {
     if let (Some(c), None) = (chars.next(), chars.next()) {
         if c.is_ascii_alphanumeric() {
             return Some(c.to_ascii_uppercase().to_string());
+        }
+        if let Some(name) = cyrillic_key(c) {
+            return Some(name.to_owned());
         }
         let name = match c {
             '-' => "Minus",
@@ -143,8 +216,55 @@ mod tests {
         assert_eq!(key_name("f12").as_deref(), Some("F12"));
         assert_eq!(key_name("f21"), None);
         assert_eq!(key_name("-").as_deref(), Some("Minus"));
-        assert_eq!(key_name("ф"), None);
+        assert_eq!(key_name("ф").as_deref(), Some("A"));
+        assert_eq!(key_name("щ"), key_name("o"));
+        assert_eq!(key_name("ö"), None);
         assert_eq!(key_name("escape"), None);
+    }
+
+    #[test]
+    fn cyrillic_letters_map_to_us_positions() {
+        // Ряды ЙЦУКЕН и клавиши US на тех же местах.
+        let rows = [
+            ("йцукенгшщз", "QWERTYUIOP"),
+            ("фывапролд", "ASDFGHJKL"),
+            ("ячсмитьб", "ZXCVBNM,"),
+        ];
+        for (cyrillic, latin) in rows {
+            for (c, l) in cyrillic.chars().zip(latin.chars()) {
+                let expected = if l == ',' { "Comma".to_owned() } else { l.to_string() };
+                assert_eq!(key_name(&c.to_string()), Some(expected), "{c}");
+                // Регистр не важен: с Shift GPUI может прислать заглавную.
+                assert_eq!(key_name(&c.to_uppercase().to_string()), key_name(&c.to_string()), "{c}");
+            }
+        }
+        for (c, name) in [
+            ('х', "LeftBracket"),
+            ('ъ', "RightBracket"),
+            ('ж', "Semicolon"),
+            ('э', "Quote"),
+            ('ю', "Period"),
+            ('ё', "Grave"),
+            ('і', "S"),
+            ('ї', "RightBracket"),
+            ('є', "Quote"),
+        ] {
+            assert_eq!(key_name(&c.to_string()).as_deref(), Some(name), "{c}");
+        }
+    }
+
+    #[test]
+    fn the_key_labelled_v_is_v_with_the_russian_layout() {
+        let keystroke = Keystroke::parse("ctrl-alt-cmd-м").expect("keystroke");
+        assert_eq!(key_name(&keystroke.key).as_deref(), Some("V"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_key_codes_give_us_names_on_any_layout() {
+        // kVK_ANSI_V = 0x09, kVK_ANSI_Grave = 0x32: имя не зависит от раскладки.
+        assert_eq!(typer_store::keycodes::key_name(0x09), Some("V"));
+        assert_eq!(typer_store::keycodes::key_name(0x32), Some("Grave"));
     }
 
     #[test]

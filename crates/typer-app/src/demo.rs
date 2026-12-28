@@ -7,12 +7,17 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use gpui::{App, Entity, WindowHandle};
+use gpui_component::Root;
 use tempfile::TempDir;
 use typer_core::{SessionWindow, WINDOWS_APP_CLIENT_ID, WindowRef};
 use typer_platform::fakes::Fakes;
 use typer_platform::{TypingOutcome, Typist as _};
 
-use crate::launch::Launch;
+use crate::host::ModelHost;
+use crate::launch::{DEMO_OPEN_ENV, DemoOpen, Launch};
+use crate::ui::{dialogs, settings};
+use crate::windows;
 
 const FIXTURES: [(&str, &[u8]); 3] = [
     (
@@ -59,7 +64,6 @@ pub fn prepare() -> Launch {
         backend: fakes.backend.clone(),
         directory: dir.path().to_path_buf(),
         temp: Some(dir),
-        demo: true,
     }
 }
 
@@ -83,6 +87,58 @@ fn spawn_typing_driver(fakes: &Fakes) {
                 done += 1;
             }
         }
+    });
+}
+
+/// Поверхность из `RDP_TYPER_DEMO_OPEN`, если она задана и распознана.
+pub fn requested_surface() -> Option<DemoOpen> {
+    std::env::var(DEMO_OPEN_ENV).ok().as_deref().and_then(DemoOpen::parse)
+}
+
+/// Открывает поверхность поверх главного окна демо для проверки глазами.
+pub fn open_surface(open: DemoOpen, host: &Entity<ModelHost>, main: WindowHandle<Root>, cx: &mut App) {
+    if open == DemoOpen::Settings {
+        windows::open_settings(host, cx).detach();
+        return;
+    }
+    // Чат с открытым окном сессии и историей: «Сервер 1» из фикстуры.
+    let chat = host
+        .read(cx)
+        .model()
+        .rows()
+        .iter()
+        .find(|row| row.session.is_some() && !row.chat.messages.is_empty())
+        .map(|row| (row.id(), row.chat.messages.iter().map(|m| m.id).collect::<Vec<_>>()));
+    let Some((chat_id, messages)) = chat else { return };
+    host.update(cx, |host, cx| {
+        host.act(cx, |model| {
+            model.select(Some(chat_id));
+            match open {
+                DemoOpen::Pinned => {
+                    for id in messages.iter().take(2) {
+                        model.set_message_pinned(true, *id, chat_id);
+                    }
+                }
+                DemoOpen::Confirm => {
+                    let threshold = model.settings().confirm_threshold;
+                    model.set_draft(
+                        &"Пример длинного текста для подтверждения. ".repeat(threshold / 20 + 1),
+                        chat_id,
+                    );
+                    model.send(chat_id, false);
+                }
+                DemoOpen::Settings | DemoOpen::ChatSettings => {}
+            }
+        });
+    });
+    let host = host.clone();
+    let _ = main.update(cx, |_, window, cx| match open {
+        DemoOpen::ChatSettings => settings::open_chat_settings(&host, chat_id, window, cx),
+        DemoOpen::Pinned => {
+            let on_jump: dialogs::JumpToMessage = std::rc::Rc::new(|_, _, _| {});
+            dialogs::open_pinned_list(&host, chat_id, on_jump, window, cx);
+        }
+        DemoOpen::Settings | DemoOpen::Confirm => {}
     });
 }
 
@@ -114,6 +170,5 @@ mod tests {
         for (name, _) in FIXTURES {
             assert!(launch.directory.join(name).is_file());
         }
-        assert!(launch.demo);
     }
 }

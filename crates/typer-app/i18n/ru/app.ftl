@@ -37,3 +37,8 @@ chars-count =
         [few] { $formatted } символа
        *[other] { $formatted } символов
     }
+
+# Проблемы файлов данных.
+storage-issue-recovered = Повреждённый файл сохранён как «{ $file }».
+storage-issue-read = Не удалось прочитать «{ $file }». После устранения ошибки перезапустите приложение. { $message }
+storage-issue-write = Не удалось сохранить «{ $file }». { $message }

@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::clock::{Clock, SystemClock};
 use crate::credentials::Credentials;
 use crate::delivery::{Delivery, LongTextConfirmation};
-use crate::error::{BlockReason, ModelError, StartupIssue};
+use crate::error::{BlockReason, ModelError, StartupIssue, StorageIssue};
 use crate::event::{EventSink, ModelEvent, OpId, UiRequest};
 use crate::localizer::{Localizer, RussianReasons};
 use crate::settings_edit::{SettingsProblem, has_invalid_clients, settings_problems};
@@ -653,6 +653,13 @@ impl AppModel {
     }
 
     // MARK: Настройки
+
+    /// Проблема файла настроек (Swift `settingsStorageIssue`).
+    pub fn settings_storage_issue(&self) -> Option<StorageIssue> {
+        self.settings_store
+            .storage_issue()
+            .map(|text| StorageIssue::parse(&text))
+    }
 
     pub fn settings(&self) -> &GlobalSettings {
         &self.settings

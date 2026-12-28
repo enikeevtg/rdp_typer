@@ -36,3 +36,8 @@ chars-count =
         [one] { $formatted } character
        *[other] { $formatted } characters
     }
+
+# Data file problems.
+storage-issue-recovered = A damaged file was kept as “{ $file }”.
+storage-issue-read = Could not read “{ $file }”. Fix the problem and restart the app. { $message }
+storage-issue-write = Could not save “{ $file }”. { $message }

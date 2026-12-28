@@ -59,9 +59,6 @@ chat-date =
         [11] November
        *[12] December
     } { $day }, { $year }
-chat-duration-seconds = ~{ $seconds } s
-chat-duration-minutes = ~{ $minutes } min
-chat-duration-minutes-seconds = ~{ $minutes } min { $seconds } s
 
 # Input field.
 chat-input-placeholder = Text to type

@@ -8,7 +8,7 @@ use gpui::{
 };
 use gpui_component::button::Button;
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme as _, Disableable as _, Sizable as _};
+use gpui_component::{Disableable as _, IconName, Sizable as _};
 use typer_core::{ChatSettings, Newline};
 use typer_model::{DELAY_LIMIT_MS, HOLD_LIMIT_MS, step_pause};
 
@@ -40,7 +40,7 @@ pub fn card(rows: Vec<AnyElement>, cx: &App) -> Div {
         .flex()
         .flex_col()
         .rounded(theme::radius_md())
-        .bg(cx.theme().secondary.opacity(0.55))
+        .bg(theme::card_background(cx))
         .children(rows.into_iter().enumerate().map(move |(i, row)| {
             let mut wrapper = div().w_full().px(theme::space_lg()).py(theme::space_sm()).child(row);
             if i < last {
@@ -112,8 +112,7 @@ pub struct Segment {
 
 /// Переключатель из нескольких вариантов (аналог `Picker` с `.segmented`).
 pub fn segmented(id: &str, segments: Vec<Segment>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let (fill, fill_text, plain_text) = (theme.primary, theme.primary_foreground, theme.foreground);
+    let (fill, fill_text, plain_text) = (theme::accent(cx), theme::on_accent(cx), theme::text(cx));
     div()
         .flex()
         .rounded(theme::radius_sm())
@@ -152,7 +151,7 @@ pub fn stepper(
         .gap(theme::space_xs())
         .child(
             Button::new(SharedString::from(format!("{id}-dec")))
-                .label("−")
+                .icon(IconName::Minus)
                 .small()
                 .outline()
                 .disabled(!can_decrease)
@@ -160,7 +159,7 @@ pub fn stepper(
         )
         .child(
             Button::new(SharedString::from(format!("{id}-inc")))
-                .label("+")
+                .icon(IconName::Plus)
                 .small()
                 .outline()
                 .disabled(!can_increase)

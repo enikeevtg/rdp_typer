@@ -27,7 +27,7 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_component::{ActiveTheme as _, Sizable as _};
+use gpui_component::{IconName, Sizable as _};
 use typer_core::{GlobalSettings, HotKey, HotKeyAction, Platform, RdpClient};
 use typer_model::{
     AppModel, CONFIRM_THRESHOLD_RANGE, CONFIRM_THRESHOLD_STEP, EditableClient, HISTORY_LIMIT_RANGE,
@@ -43,8 +43,9 @@ use crate::ui::{observe_host, theme};
 /// автозапуском, как в Swift. Раздел скрыт, пока нет учётных данных.
 const CREDENTIAL_AUTHENTICATION_SLOT: bool = false;
 
-/// Ширина кнопки удаления клиента с зазором, px.
-const REMOVE_SLOT_WIDTH: f32 = 31.0;
+/// Ширина полей клиента и места под кнопку удаления справа от них, px.
+const INPUT_WIDTH: f32 = 280.0;
+const REMOVE_SLOT_WIDTH: f32 = 28.0;
 
 /// Одна строка списка клиентов: три поля ввода и флаг режимов клавиатуры.
 struct ClientRow {
@@ -262,7 +263,7 @@ impl SettingsView {
         }
         let i18n = self.host.read(cx).i18n().clone();
         let modifiers = hotkey::modifiers_of(keystroke.modifiers);
-        let key = hotkey::key_name(&keystroke.key);
+        let key = hotkey::recorded_key_name(keystroke);
         // Сначала проверяет модель (нужен Ctrl, Alt или Super), потом имя клавиши.
         let checked = validate_recorded_hot_key(key.clone().unwrap_or_default(), modifiers);
         match (checked, key) {
@@ -303,35 +304,39 @@ impl SettingsView {
             );
         }
         for (index, client) in self.clients.iter().enumerate() {
-            let field = |input: &Entity<InputState>| div().w(px(280.0)).child(Input::new(input));
-            // Остальные поля выровнены по полю названия, в котором есть кнопка удаления.
-            let indented = |input: &Entity<InputState>| field(input).mr(px(REMOVE_SLOT_WIDTH));
+            // Все три поля одной ширины и с одним левым краем: справа у каждого
+            // зарезервировано место под кнопку удаления, она есть только в первой строке.
+            let field = |input: &Entity<InputState>, button: Option<Button>| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::space_xs())
+                    .child(div().flex_none().w(px(INPUT_WIDTH)).child(Input::new(input)))
+                    .child(div().flex_none().w(px(REMOVE_SLOT_WIDTH)).children(button))
+            };
             let remove = Button::new(("remove-client", index))
-                .label("✕")
+                .icon(IconName::Close)
                 .small()
                 .ghost()
                 .tooltip(i18n.tr("settings-client-remove"))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.remove_client(index, window, cx);
                 }));
-            let name_field = div()
-                .flex()
-                .items_center()
-                .gap(theme::space_xs())
-                .child(field(&client.name))
-                .child(remove);
             let mut editor = div()
                 .w_full()
                 .flex()
                 .flex_col()
-                .child(widgets::labeled(i18n.tr("settings-client-name"), name_field))
+                .child(widgets::labeled(
+                    i18n.tr("settings-client-name"),
+                    field(&client.name, Some(remove)),
+                ))
                 .child(widgets::labeled(
                     i18n.tr("settings-client-id"),
-                    indented(&client.client_id),
+                    field(&client.client_id, None),
                 ))
                 .child(widgets::labeled(
                     i18n.tr("settings-client-titles"),
-                    indented(&client.titles),
+                    field(&client.titles, None),
                 ));
             if capabilities.keyboard_mode {
                 editor = editor.child(widgets::switch_row(
@@ -347,12 +352,13 @@ impl SettingsView {
 
         // «Добавить из запущенных приложений»: меню строится при открытии.
         let entity = cx.entity();
-        let add_label = format!("{} ⌄", i18n.tr("settings-clients-add"));
+        let add_label = i18n.tr("settings-clients-add");
         let none_label = i18n.tr("settings-clients-add-none");
         let add = Button::new("add-client")
             .label(add_label)
             .small()
             .outline()
+            .dropdown_caret(true)
             .dropdown_menu({
                 let host = self.host.clone();
                 move |menu, _, cx| {
@@ -405,7 +411,6 @@ impl SettingsView {
                 HotKeyAction::TypeClipboardSecret => "settings-hotkey-type-clipboard-secret",
             });
             let index = action_index(action);
-            let theme = cx.theme();
             let mut recorder = div()
                 .id(("hot-key", index))
                 .track_focus(&self.recorder_focus[index])
@@ -422,11 +427,11 @@ impl SettingsView {
                 .justify_center()
                 .rounded(theme::radius_sm())
                 .cursor_pointer()
-                .bg(theme.secondary)
-                .text_color(theme.foreground)
+                .bg(theme::control_background(cx))
+                .text_color(theme::text(cx))
                 .child(text);
             if recording {
-                recorder = recorder.border_1().border_color(theme.primary);
+                recorder = recorder.border_1().border_color(theme::accent(cx));
             }
             let mut controls = div().flex().items_center().gap(theme::space_sm());
             if recording {
@@ -673,6 +678,15 @@ impl Render for SettingsView {
 
         let mut form = div().w_full().flex().flex_col().pb(theme::space_xl());
 
+        // Проблема файла настроек (Swift `settingsStorageIssue`).
+        if let Some(issue) = host.model().settings_storage_issue() {
+            form = form.child(
+                widgets::error_line(i18n.storage_issue(&issue), cx)
+                    .px(theme::space_md())
+                    .pt(theme::space_lg()),
+            );
+        }
+
         // Клиенты.
         form = form
             .child(widgets::section_title(i18n.tr("settings-clients-title"), cx))
@@ -738,6 +752,13 @@ impl Render for SettingsView {
             .id("settings")
             .size_full()
             .track_focus(&self.focus_handle)
+            // Escape закрывает окно, как в Swift; пока пишется сочетание, его забирает запись.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, _cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() && this.recording.is_none()
+                {
+                    window.remove_window();
+                }
+            }))
             .bg(theme::window_background(cx))
             .text_color(theme::text(cx))
             .child(
@@ -753,7 +774,6 @@ impl Render for SettingsView {
 
 /// Открыть настройки сессии `chat_id` поверх главного окна. Вызывает шапка чата
 /// (U1b) и контекстное меню строки (U1a).
-#[allow(dead_code)] // до подключения в шапке чата (U1b)
 pub fn open_chat_settings(host: &Entity<ModelHost>, chat_id: uuid::Uuid, window: &mut Window, cx: &mut gpui::App) {
     chat_dialog::open(host, chat_id, window, cx);
 }
