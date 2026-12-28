@@ -6071,9 +6071,13 @@ dependencies = [
 name = "typer-model"
 version = "0.2.0"
 dependencies = [
+ "chrono",
+ "serde_json",
+ "tempfile",
  "typer-core",
  "typer-platform",
  "typer-store",
+ "uuid",
 ]
 
 [[package]]

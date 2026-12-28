@@ -10,8 +10,8 @@ use crate::error::{
     AuthError, HotKeyError, KeyboardModeError, LaunchError, LoginItemError, SecretKeyError, WindowLookupError,
 };
 use crate::services::{
-    AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem, Notify,
-    PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
+    AppInfo, AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem,
+    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
 };
 use crate::typing::{TypingHandle, TypingOutcome, TypingProgress, TypingRequest, Typist};
 use typer_core::{HotKeyAction, HotKeyBindings, RdpClient, SessionWindow, WindowRef};
@@ -112,6 +112,9 @@ struct WindowsState {
     title_requests: Vec<SessionWindow>,
     lookup_done: Option<LookupDone>,
     raise_fails: bool,
+    processes: Vec<(WindowRef, u32)>,
+    frontmost_app: Option<AppInfo>,
+    running_apps: Vec<AppInfo>,
 }
 
 #[derive(Default)]
@@ -135,6 +138,16 @@ impl FakeWindows {
     /// Выйдет ли окно вперёд при `raise`.
     pub fn set_raise_fails(&self, fails: bool) {
         lock(&self.0).raise_fails = fails;
+    }
+    pub fn set_frontmost_application(&self, app: Option<AppInfo>) {
+        lock(&self.0).frontmost_app = app;
+    }
+    pub fn set_running_applications(&self, apps: Vec<AppInfo>) {
+        lock(&self.0).running_apps = apps;
+    }
+    /// Процесс, которому принадлежит окно (`process_of`).
+    pub fn set_process(&self, window: WindowRef, pid: u32) {
+        lock(&self.0).processes.push((window, pid));
     }
     pub fn configured(&self) -> Vec<Vec<RdpClient>> {
         lock(&self.0).configured.clone()
@@ -166,6 +179,19 @@ impl WindowService for FakeWindows {
     }
     fn frontmost_session(&self) -> Option<SessionWindow> {
         lock(&self.0).frontmost.clone()
+    }
+    fn frontmost_application(&self) -> Option<AppInfo> {
+        lock(&self.0).frontmost_app.clone()
+    }
+    fn running_applications(&self) -> Vec<AppInfo> {
+        lock(&self.0).running_apps.clone()
+    }
+    fn process_of(&self, window: WindowRef) -> Option<u32> {
+        lock(&self.0)
+            .processes
+            .iter()
+            .find(|(w, _)| *w == window)
+            .map(|(_, p)| *p)
     }
     fn raise(&self, window: WindowRef, done: RaiseDone) {
         let fails = {

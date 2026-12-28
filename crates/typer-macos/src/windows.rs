@@ -29,7 +29,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSRunningApplication, NSWorkspace,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
     NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
     NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
     NSWorkspaceDidTerminateApplicationNotification,
@@ -41,8 +41,8 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
 use typer_core::CredentialSession;
 use typer_platform::{
-    Callback, KeyboardMode, KeyboardModeError, KeyboardModeKind, Notify, RdpClient, SessionWindow, WindowLookupError,
-    WindowRef, WindowService,
+    AppInfo, Callback, KeyboardMode, KeyboardModeError, KeyboardModeKind, Notify, RdpClient, SessionWindow,
+    WindowLookupError, WindowRef, WindowService,
 };
 
 use crate::ax::{self, Element, name};
@@ -1101,6 +1101,27 @@ impl WindowService for MacWindows {
         self.inner.with_state(State::frontmost_session)
     }
 
+    fn frontmost_application(&self) -> Option<AppInfo> {
+        let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        app_info(&app)
+    }
+
+    fn running_applications(&self) -> Vec<AppInfo> {
+        let own = NSRunningApplication::currentApplication().processIdentifier();
+        let mut seen = std::collections::HashSet::new();
+        let mut apps: Vec<AppInfo> = NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter(|app| {
+                app.activationPolicy() == NSApplicationActivationPolicy::Regular && app.processIdentifier() != own
+            })
+            .filter_map(|app| app_info(&app))
+            .filter(|info| seen.insert(info.client_id.clone()))
+            .collect();
+        apps.sort_by(|a, b| typer_core::natural::natural_cmp(&a.name, &b.name));
+        apps
+    }
+
     fn is_focused(&self, window: WindowRef, session: &CredentialSession) -> bool {
         let Some((pid, bundle)) = frontmost() else { return false };
         if bundle.as_deref() != Some(session.client_id.as_str()) {
@@ -1128,6 +1149,17 @@ impl WindowService for MacWindows {
             done,
         });
     }
+}
+
+/// Приложение без bundle ID (нечем определить клиента) пропускается.
+fn app_info(app: &NSRunningApplication) -> Option<AppInfo> {
+    let client_id = app.bundleIdentifier()?.to_string();
+    let name = app.localizedName().map_or_else(|| client_id.clone(), |n| n.to_string());
+    Some(AppInfo {
+        process: u32::try_from(app.processIdentifier()).ok()?,
+        client_id,
+        name,
+    })
 }
 
 // MARK: Режим клавиатуры

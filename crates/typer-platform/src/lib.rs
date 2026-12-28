@@ -46,8 +46,8 @@ pub use error::{
     AuthError, HotKeyError, KeyboardModeError, LaunchError, LoginItemError, SecretKeyError, WindowLookupError,
 };
 pub use services::{
-    AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem, Notify,
-    PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
+    AppInfo, AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem,
+    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
 };
 pub use typing::{
     FocusCheck, StopReason, TypingError, TypingHandle, TypingOutcome, TypingProgress, TypingRequest, Typist,

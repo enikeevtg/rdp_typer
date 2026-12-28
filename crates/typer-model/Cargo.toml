@@ -11,3 +11,10 @@ workspace = true
 typer-core.workspace = true
 typer-store.workspace = true
 typer-platform.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+typer-platform = { workspace = true, features = ["fakes"] }
+tempfile.workspace = true

@@ -13,6 +13,15 @@ pub type Callback<T> = Box<dyn FnOnce(T) + Send + 'static>;
 /// Повторяемое уведомление без данных. Вызывается на любом потоке.
 pub type Notify = Arc<dyn Fn() + Send + Sync + 'static>;
 
+/// Приложение, запущенное в ОС.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppInfo {
+    pub process: u32,
+    /// Идентификатор клиента: bundle ID, имя исполняемого файла или `WM_CLASS`.
+    pub client_id: String,
+    pub name: String,
+}
+
 /// Окна сессий RDP-клиентов.
 pub trait WindowService: Send + Sync {
     /// Задаёт настроенные клиенты и перечитывает окна.
@@ -26,6 +35,17 @@ pub trait WindowService: Send + Sync {
 
     /// Сессия, окно которой сейчас впереди; `None` — впереди не окно сессии.
     fn frontmost_session(&self) -> Option<SessionWindow>;
+
+    /// Приложение, которое сейчас впереди; `None` — неизвестно.
+    fn frontmost_application(&self) -> Option<AppInfo> {
+        None
+    }
+
+    /// Обычные (видимые пользователю) запущенные приложения, кроме нашего:
+    /// без повторов по `client_id`, по имени. Для «добавить клиента из запущенных».
+    fn running_applications(&self) -> Vec<AppInfo> {
+        Vec::new()
+    }
 
     /// Процесс клиента, которому принадлежит окно: для `TypingRequest::target_process`.
     /// `None` — неизвестно или ОС не адресует события процессу.
