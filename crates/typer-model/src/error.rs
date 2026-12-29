@@ -2,7 +2,9 @@
 
 use std::path::PathBuf;
 
-use typer_platform::{LaunchError, TypingError, WindowLookupError};
+use typer_platform::{LaunchError, StopReason, TypingError, WindowLookupError};
+
+use crate::credentials::CredentialError;
 
 /// Почему в чат сейчас нельзя отправить.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +57,12 @@ pub enum ModelError {
     TypingFailed(TypingError),
     /// Сессия или сообщение изменились, пока было открыто окно продолжения набора.
     ResumeStale,
+    /// Действие с учётными данными не удалось.
+    Credential(CredentialError),
+    /// Чат удалён, а учётные данные его сессии остались.
+    HistoryDeletedCredentialsKept(CredentialError),
+    /// Набор записи остановлен: поля в окне сессии нужно проверить.
+    CredentialInputStopped(StopReason),
 }
 
 /// Проблема файла хранилища, разобранная из текста `typer-store`, чтобы

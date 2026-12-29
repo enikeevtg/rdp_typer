@@ -9,6 +9,10 @@ use typer_platform::{StopReason, TypingError};
 pub trait Localizer: Send + Sync {
     fn stop_reason(&self, reason: StopReason) -> String;
     fn typing_error(&self, error: &TypingError) -> String;
+    /// Отметка в истории после набора записи: «Введены учётные данные «имя»».
+    fn credential_entered(&self, name: &str) -> String;
+    /// Причина в системном запросе подтверждения доступа.
+    fn credential_auth_reason(&self) -> String;
 }
 
 /// Русские тексты 0.1.0 (по умолчанию и для тестов).
@@ -37,5 +41,13 @@ impl Localizer for RussianReasons {
             TypingError::Unsupported => "Набор не поддерживается на этой ОС".to_owned(),
             TypingError::Other(message) => message.clone(),
         }
+    }
+
+    fn credential_entered(&self, name: &str) -> String {
+        format!("Введены учётные данные «{name}»")
+    }
+
+    fn credential_auth_reason(&self) -> String {
+        "Открыть учётные данные RDP Typer".to_owned()
     }
 }

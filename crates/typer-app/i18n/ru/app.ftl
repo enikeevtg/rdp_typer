@@ -42,3 +42,7 @@ chars-count =
 storage-issue-recovered = Повреждённый файл сохранён как «{ $file }».
 storage-issue-read = Не удалось прочитать «{ $file }». После устранения ошибки перезапустите приложение. { $message }
 storage-issue-write = Не удалось сохранить «{ $file }». { $message }
+
+# Отметка в истории и запрос подтверждения доступа к учётным данным.
+credential-entered = Введены учётные данные «{ $name }»
+credential-auth-reason = Открыть учётные данные RDP Typer

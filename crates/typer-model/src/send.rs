@@ -1,6 +1,7 @@
 //! Отправка: поле ввода, подтверждение длинного текста, подъём окна, набор, сочетания.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use typer_core::{
     ChatSettings, CredentialSession, DeliveryResult, Message, MessageSource, RdpClient, SessionWindow, WindowRef,
@@ -260,7 +261,12 @@ impl AppModel {
             );
             let windows = self.backend.windows.clone();
             request.target_process = windows.process_of(window);
-            request.verify_focus = Some(Arc::new(move || windows.is_focused(window, &identity)));
+            // Набор записи идёт, только пока доступ открыт.
+            let unlocked = delivery.credential.is_some().then(|| self.credentials.unlocked_flag());
+            request.verify_focus = Some(Arc::new(move || {
+                unlocked.as_ref().is_none_or(|flag| flag.load(Ordering::SeqCst))
+                    && windows.is_focused(window, &identity)
+            }));
         }
 
         self.phase = Phase::Typing {

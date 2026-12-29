@@ -2,7 +2,7 @@
 //! `send`, запуск подключений — в `session`, история — в `history`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +45,9 @@ pub struct StartOptions {
     pub clock: Arc<dyn Clock>,
     /// Прежние значения фильтра и боковой колонки.
     pub ui_prefs: UiPrefs,
+    /// Файл учётных данных. `None` или бэкенд без хранилища ключа и подтверждения
+    /// доступа — учётные данные выключены. `AppModel::start` задаёт его сам.
+    pub credentials_file: Option<PathBuf>,
 }
 
 impl Default for StartOptions {
@@ -54,6 +57,7 @@ impl Default for StartOptions {
             localizer: Arc::new(RussianReasons),
             clock: Arc::new(SystemClock),
             ui_prefs: UiPrefs::default(),
+            credentials_file: None,
         }
     }
 }
@@ -167,6 +171,7 @@ impl AppModel {
         let mut options = options;
         let (ui_store, ui_prefs) = UiStore::open(directory);
         options.ui_prefs = ui_prefs;
+        options.credentials_file = Some(paths::credentials_file(directory));
         let mut model = Self::with_stores(chats, settings, backend, sink, options);
         model.ui_store = Some(ui_store);
         model.startup_issues = issues;
@@ -184,6 +189,13 @@ impl AppModel {
     ) -> Self {
         let settings = settings_store.settings().clone();
         let permissions = backend.permissions.state();
+        let capabilities = backend.capabilities;
+        let credentials = match options.credentials_file {
+            Some(path) if capabilities.secret_key_store && capabilities.user_auth => {
+                Credentials::open(path, backend.secret_keys.clone())
+            }
+            _ => Credentials::disabled(),
+        };
         let mut model = Self {
             backend,
             sink,
@@ -192,7 +204,7 @@ impl AppModel {
             chats,
             settings_store,
             settings,
-            credentials: Credentials::default(),
+            credentials,
             rows: Vec::new(),
             selected: None,
             has_cleared_selection: false,
@@ -266,7 +278,9 @@ impl AppModel {
             ModelEvent::TypingFinished { op, outcome } => self.finish_typing(op, outcome),
             ModelEvent::WindowRaised { op, result } => self.window_raised(op, result),
             ModelEvent::LaunchFinished { op, result } => self.launch_finished(op, result),
+            ModelEvent::CredentialAuthFinished { op, result } => self.credential_auth_finished(op, result),
         }
+        self.track_credential_typing();
     }
 
     /// Периодическая работа: разрешения, срок ожидания окна, сведение чатов с
@@ -274,6 +288,7 @@ impl AppModel {
     /// зовёт раз в [`TICK_INTERVAL`].
     pub fn tick(&mut self) {
         self.permissions = self.backend.permissions.state();
+        self.lock_credentials_if_idle();
         let now = self.clock.now();
         let expired: Vec<Uuid> = self
             .connecting
@@ -401,7 +416,10 @@ impl AppModel {
             self.refresh_rows();
             return;
         }
-        // Этап 5: удалить записи учётных данных сессии и закрыть их редактор.
+        if !self.remove_session_credentials(&session, true) {
+            self.sync_sessions();
+            return;
+        }
         self.drafts.remove(&chat_id);
         self.secret_locks.remove(&chat_id);
         self.sync_sessions();
@@ -646,7 +664,7 @@ impl AppModel {
         self.backend.capabilities
     }
 
-    // MARK: Учётные данные (этап 5)
+    // MARK: Учётные данные
 
     pub fn credential_count(&self, session: &CredentialSession) -> usize {
         self.credentials.count(session)
@@ -672,7 +690,9 @@ impl AppModel {
             return;
         }
         self.settings = self.settings_store.settings().clone();
-        // Этап 5: при смене `credential_authentication` перезапустить таймер простоя.
+        if previous.credential_authentication != self.settings.credential_authentication {
+            self.lock_credentials_if_idle();
+        }
         if previous.hot_keys != self.settings.hot_keys {
             self.register_hot_keys();
         }

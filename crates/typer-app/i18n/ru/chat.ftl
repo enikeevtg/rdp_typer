@@ -113,3 +113,17 @@ chat-launch-devices-unavailable = список сохранённых устро
 chat-launch-device-not-found = устройство не найдено: { $name }
 chat-launch-device-ambiguous = устройство неоднозначно: { $name }
 chat-launch-failed = запуск не удался: { $message }
+
+# Учётные данные.
+credential-error-unavailable = Учётные данные недоступны на этой системе.
+credential-error-locked = Откройте доступ к учётным данным кнопкой с ключом.
+credential-error-editor-in-use = Сохраните или закройте открытое окно настройки учётных данных.
+credential-error-missing-name = Введите название записи.
+credential-error-duplicate-name = Названия записей в одной сессии должны различаться.
+credential-error-missing-password = Введите пароль для записи «{ $name }».
+credential-error-missing-login = Введите логин для записи «{ $name }».
+credential-error-control-character = Логин и пароль записи «{ $name }» должны быть однострочными и без табуляции.
+credential-error-storage = Хранилище учётных данных недоступно. Проверьте файл данных и Связку ключей macOS.
+credential-error-auth = Не удалось подтвердить доступ к учётным данным{ $detail }
+chat-error-history-deleted-credentials-kept = История удалена. { $reason }
+chat-error-credential-input-stopped = Ввод учётных данных остановлен: { $reason }. Проверьте поля в окне сессии.

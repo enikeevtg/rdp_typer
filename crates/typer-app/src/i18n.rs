@@ -203,6 +203,14 @@ impl Localizer for FluentLocalizer {
         };
         self.0.tr(id)
     }
+
+    fn credential_entered(&self, name: &str) -> String {
+        self.0.tr_with("credential-entered", [("name", name.into())])
+    }
+
+    fn credential_auth_reason(&self) -> String {
+        self.0.tr("credential-auth-reason")
+    }
 }
 
 /// Число с разделителями тысяч по языку.

@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use typer_core::{HotKeyAction, WindowRef};
-use typer_platform::{LaunchError, TypingOutcome, TypingProgress, WindowLookupError};
+use typer_platform::{AuthError, AuthOutcome, LaunchError, TypingOutcome, TypingProgress, WindowLookupError};
 
 /// Номер долгой операции. Событие с чужим номером устарело и игнорируется.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,6 +40,11 @@ pub enum ModelEvent {
     LaunchFinished {
         op: OpId,
         result: Result<(), LaunchError>,
+    },
+    /// Итог запроса подтверждения доступа к учётным данным.
+    CredentialAuthFinished {
+        op: OpId,
+        result: Result<AuthOutcome, AuthError>,
     },
 }
 
@@ -90,4 +95,12 @@ pub enum UiRequest {
     OpenSettings,
     /// Положить текст в буфер обмена (трейт `Clipboard` только читает).
     CopyToClipboard(String),
+    /// Доступ к учётным данным открыт после запроса подтверждения: показать меню записей.
+    CredentialAccessGranted,
+    /// Доступ закрыт (кнопка, экран, простой): спрятать меню, сбросить отмену правок.
+    CredentialAccessLocked,
+    /// Показать окно редактора (`AppModel::credential_editor`).
+    OpenCredentialEditor,
+    /// Закрыть окно редактора: его сессия удалена.
+    CloseCredentialEditor,
 }

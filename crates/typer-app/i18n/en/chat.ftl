@@ -113,3 +113,17 @@ chat-launch-devices-unavailable = the list of saved devices is unavailable
 chat-launch-device-not-found = device not found: { $name }
 chat-launch-device-ambiguous = device is ambiguous: { $name }
 chat-launch-failed = launch failed: { $message }
+
+# Credentials.
+credential-error-unavailable = Credentials are not available on this system.
+credential-error-locked = Unlock credentials with the key button.
+credential-error-editor-in-use = Save or close the open credentials window first.
+credential-error-missing-name = Enter a name for the record.
+credential-error-duplicate-name = Record names within one session must be different.
+credential-error-missing-password = Enter a password for “{ $name }”.
+credential-error-missing-login = Enter a login for “{ $name }”.
+credential-error-control-character = The login and password of “{ $name }” must be single-line and contain no tabs.
+credential-error-storage = The credential store is unavailable. Check the data file and the system keychain.
+credential-error-auth = Could not confirm access to credentials{ $detail }
+chat-error-history-deleted-credentials-kept = The history was deleted. { $reason }
+chat-error-credential-input-stopped = Credential entry stopped: { $reason }. Check the fields in the session window.

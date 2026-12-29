@@ -1,7 +1,8 @@
 //! Тексты для перечислений модели: ошибки, причины блокировки, проблемы
 //! запуска, состояние окна. В модели текстов нет, перевод — здесь.
 
-use typer_model::{BlockReason, Localizer as _, ModelError, StartupIssue, WindowStatus};
+use typer_core::CredentialValidationError;
+use typer_model::{BlockReason, CredentialError, Localizer as _, ModelError, StartupIssue, WindowStatus};
 use typer_platform::{LaunchError, WindowLookupError};
 
 use crate::i18n::{FluentLocalizer, I18n};
@@ -92,6 +93,43 @@ pub fn model_error(i18n: &I18n, error: &ModelError) -> String {
             [("reason", FluentLocalizer(i18n.clone()).typing_error(error).into())],
         ),
         ModelError::ResumeStale => i18n.tr("chat-error-resume-stale"),
+        ModelError::Credential(error) => credential_error(i18n, error),
+        ModelError::HistoryDeletedCredentialsKept(error) => i18n.tr_with(
+            "chat-error-history-deleted-credentials-kept",
+            [("reason", credential_error(i18n, error).into())],
+        ),
+        ModelError::CredentialInputStopped(reason) => i18n.tr_with(
+            "chat-error-credential-input-stopped",
+            [("reason", FluentLocalizer(i18n.clone()).stop_reason(*reason).into())],
+        ),
+    }
+}
+
+/// Текст ошибки учётных данных (и в полосе, и рядом с полями редактора).
+pub fn credential_error(i18n: &I18n, error: &CredentialError) -> String {
+    let named = |id: &str, name: &str| i18n.tr_with(id, [("name", name.into())]);
+    match error {
+        CredentialError::Unavailable => i18n.tr("credential-error-unavailable"),
+        CredentialError::Locked => i18n.tr("credential-error-locked"),
+        CredentialError::EditorInUse => i18n.tr("credential-error-editor-in-use"),
+        CredentialError::Validation(error) => match error {
+            CredentialValidationError::MissingName => i18n.tr("credential-error-missing-name"),
+            CredentialValidationError::DuplicateName => i18n.tr("credential-error-duplicate-name"),
+            CredentialValidationError::MissingPassword(name) => named("credential-error-missing-password", name),
+            CredentialValidationError::MissingLogin(name) => named("credential-error-missing-login", name),
+            CredentialValidationError::ControlCharacter(name) => named("credential-error-control-character", name),
+        },
+        CredentialError::Key(_)
+        | CredentialError::FileUnreadable(_)
+        | CredentialError::Corrupted
+        | CredentialError::Io(_) => i18n.tr("credential-error-storage"),
+        CredentialError::Auth(error) => {
+            let detail = match error {
+                typer_platform::AuthError::Failed(message) => format!(": {message}"),
+                _ => ".".to_owned(),
+            };
+            i18n.tr_with("credential-error-auth", [("detail", detail.into())])
+        }
     }
 }
 
@@ -141,7 +179,24 @@ mod tests {
             ModelError::NoTargetWindow,
             ModelError::TypingFailed(TypingError::Unsupported),
             ModelError::ResumeStale,
+            ModelError::CredentialInputStopped(typer_platform::StopReason::FocusLost),
+            ModelError::HistoryDeletedCredentialsKept(CredentialError::Corrupted),
         ];
+        all.extend(
+            [
+                CredentialError::Unavailable,
+                CredentialError::Locked,
+                CredentialError::EditorInUse,
+                CredentialError::Corrupted,
+                CredentialError::Auth(typer_platform::AuthError::Failed("x".into())),
+                CredentialError::Validation(CredentialValidationError::MissingName),
+                CredentialError::Validation(CredentialValidationError::DuplicateName),
+                CredentialError::Validation(CredentialValidationError::MissingPassword("n".into())),
+                CredentialError::Validation(CredentialValidationError::MissingLogin("n".into())),
+                CredentialError::Validation(CredentialValidationError::ControlCharacter("n".into())),
+            ]
+            .map(ModelError::Credential),
+        );
         all.extend(BLOCKS.map(ModelError::NotSent));
         all.extend(
             [

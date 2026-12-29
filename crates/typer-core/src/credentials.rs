@@ -48,7 +48,7 @@ impl CredentialTransition {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Credential {
     #[serde(with = "time::uuid_upper")]
@@ -60,6 +60,22 @@ pub struct Credential {
     pub after_login: CredentialTransition,
     pub after_password: CredentialTransition,
     pub records_history: bool,
+}
+
+/// Пароль в отладочный вывод не попадает.
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credential")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("login", &self.login)
+            .field("password", &"<скрыт>")
+            .field("types_login", &self.types_login)
+            .field("after_login", &self.after_login)
+            .field("after_password", &self.after_password)
+            .field("records_history", &self.records_history)
+            .finish()
+    }
 }
 
 impl Default for Credential {

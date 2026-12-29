@@ -4,6 +4,7 @@
 //! после каждого действия тест зовёт `pump()`.
 #![allow(clippy::assert_is_empty)]
 
+mod credentials;
 mod extra;
 mod ported;
 
@@ -40,6 +41,8 @@ pub struct Harness {
     pub queue: EventQueue,
     pub clock: Arc<ManualClock>,
     pub model: AppModel,
+    /// Папка данных живёт, пока живёт модель: в ней файл учётных данных.
+    _dir: tempfile::TempDir,
     opened_main: usize,
 }
 
@@ -59,7 +62,19 @@ impl Harness {
     }
 
     pub fn with_store(settings: SettingsStore, sessions: Vec<SessionWindow>) -> Self {
-        let fakes = Fakes::new();
+        Self::build(settings, sessions, tempfile::TempDir::new().unwrap(), |_| {})
+    }
+
+    /// `tweak` меняет фейки до запуска модели (например, выключает возможности).
+    /// `dir` — папка данных (в ней может лежать готовый `credentials.json`).
+    pub fn build(
+        settings: SettingsStore,
+        sessions: Vec<SessionWindow>,
+        dir: tempfile::TempDir,
+        tweak: impl FnOnce(&mut Fakes),
+    ) -> Self {
+        let mut fakes = Fakes::new();
+        tweak(&mut fakes);
         fakes.windows.open(sessions);
         fakes.windows.set_process(WINDOW, PID);
         fakes.windows.set_frontmost_application(Some(typer_platform::AppInfo {
@@ -71,6 +86,7 @@ impl Harness {
         let clock = Arc::new(ManualClock::new(Utc.timestamp_opt(1_800_000_000, 0).unwrap()));
         let options = StartOptions {
             clock: clock.clone(),
+            credentials_file: Some(dir.path().join("credentials.json")),
             ..StartOptions::default()
         };
         let model = AppModel::with_stores(
@@ -85,6 +101,7 @@ impl Harness {
             queue,
             clock,
             model,
+            _dir: dir,
             opened_main: 0,
         };
         harness.pump();

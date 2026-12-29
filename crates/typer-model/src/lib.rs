@@ -34,9 +34,10 @@
 //!
 //! # Учётные данные
 //!
-//! Этап 5 подключается через [`credentials`]: набор записи идёт тем же
-//! конвейером отправки (`Delivery::credential`), список сохранённых сессий
-//! попадает в `ChatStore::sync` как `retaining`.
+//! Модуль [`credentials`]: замок доступа (подтверждение, блокировка, простой),
+//! редактор записей сессии, набор записи тем же конвейером отправки
+//! (`Delivery::credential`); сессии с записями попадают в `ChatStore::sync`
+//! как `retaining`. Описание API для интерфейса — в документации модуля.
 
 mod clock;
 pub mod credentials;
@@ -56,6 +57,9 @@ mod views;
 mod tests;
 
 pub use clock::{Clock, ManualClock, SystemClock};
+pub use credentials::{
+    CredentialAccessState, CredentialChoice, CredentialEditor, CredentialError, CredentialField, UnlockStart,
+};
 pub use delivery::{LongTextConfirmation, ResumeReview};
 pub use error::{BlockReason, ModelError, StartupIssue, StorageIssue};
 pub use event::{EventQueue, EventSink, ModelEvent, OpId, UiRequest};
