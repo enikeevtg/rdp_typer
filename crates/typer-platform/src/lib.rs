@@ -47,7 +47,8 @@ pub use error::{
 };
 pub use services::{
     AppInfo, AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem,
-    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
+    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, SystemEvents, UserAuth,
+    WindowService,
 };
 pub use typing::{
     FocusCheck, StopReason, TypingError, TypingHandle, TypingOutcome, TypingProgress, TypingRequest, Typist,

@@ -197,9 +197,22 @@ pub fn switch_row<V: 'static>(
     on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static + Copy,
     cx: &mut Context<V>,
 ) -> Div {
+    switch_row_enabled(id, label, checked, true, on_change, cx)
+}
+
+/// Переключатель с подписью слева; `enabled == false` — выключен.
+pub fn switch_row_enabled<V: 'static>(
+    id: &str,
+    label: impl IntoElement,
+    checked: bool,
+    enabled: bool,
+    on_change: impl Fn(&mut V, bool, &mut Window, &mut Context<V>) + 'static + Copy,
+    cx: &mut Context<V>,
+) -> Div {
     row().child(div().flex_1().min_w_0().child(label)).child(
         Switch::new(SharedString::from(id.to_owned()))
             .checked(checked)
+            .disabled(!enabled)
             .on_click(cx.listener(move |this, checked: &bool, window, cx| on_change(this, *checked, window, cx))),
     )
 }

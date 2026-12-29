@@ -11,6 +11,7 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::host::ModelHost;
+use crate::ui::credentials::CredentialEditorView;
 use crate::ui::main_window::MainWindow;
 use crate::ui::settings::SettingsView;
 use crate::ui::theme;
@@ -21,11 +22,14 @@ const MAIN_SIZE: (f32, f32) = (820.0, 560.0);
 const MAIN_MIN: (f32, f32) = (560.0, 380.0);
 const SETTINGS_SIZE: (f32, f32) = (620.0, 640.0);
 const SETTINGS_MIN: (f32, f32) = (480.0, 360.0);
+const CREDENTIALS_SIZE: (f32, f32) = (720.0, 480.0);
+const CREDENTIALS_MIN: (f32, f32) = (720.0, 395.0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Main,
     Settings,
+    Credentials,
 }
 
 #[derive(Default)]
@@ -39,6 +43,7 @@ struct Slot {
 struct OpenWindows {
     main: Slot,
     settings: Slot,
+    credentials: Slot,
 }
 
 impl OpenWindows {
@@ -46,6 +51,7 @@ impl OpenWindows {
         match kind {
             Kind::Main => &mut self.main,
             Kind::Settings => &mut self.settings,
+            Kind::Credentials => &mut self.credentials,
         }
     }
 }
@@ -100,6 +106,20 @@ pub fn open_settings(host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<Wind
     show(Kind::Settings, host, cx)
 }
 
+/// Открывает окно редактора учётных данных (`AppModel::credential_editor`)
+/// или выводит вперёд уже открытое.
+pub fn open_credentials(host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<WindowHandle<Root>>> {
+    show(Kind::Credentials, host, cx)
+}
+
+/// Закрывает окно редактора, если оно открыто (сессия удалена, главное окно закрыто).
+pub fn close_credentials(cx: &mut App) {
+    let handle = cx.try_global::<OpenWindows>().and_then(|w| w.credentials.handle);
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 fn show(kind: Kind, host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<WindowHandle<Root>>> {
     let slot = cx.global_mut::<OpenWindows>().slot(kind);
     if let Some(handle) = slot.handle {
@@ -115,13 +135,25 @@ fn show(kind: Kind, host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<Windo
     cx.global_mut::<OpenWindows>().slot(kind).opening = true;
 
     let i18n = host.read(cx).i18n().clone();
-    let (title_key, (width, height), (min_width, min_height)) = match kind {
-        Kind::Main => ("window-main-title", MAIN_SIZE, MAIN_MIN),
-        Kind::Settings => ("window-settings-title", SETTINGS_SIZE, SETTINGS_MIN),
+    let (title, (width, height), (min_width, min_height)) = match kind {
+        Kind::Main => (i18n.tr("window-main-title"), MAIN_SIZE, MAIN_MIN),
+        Kind::Settings => (i18n.tr("window-settings-title"), SETTINGS_SIZE, SETTINGS_MIN),
+        Kind::Credentials => {
+            let session_title = host
+                .read(cx)
+                .model()
+                .credential_editor()
+                .map_or_default(|editor| editor.session().title.clone());
+            (
+                i18n.tr_with("window-credentials-title", [("title", session_title.as_str().into())]),
+                CREDENTIALS_SIZE,
+                CREDENTIALS_MIN,
+            )
+        }
     };
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some(i18n.tr(title_key).into()),
+            title: Some(title.into()),
             appears_transparent: false,
             traffic_light_position: None,
         }),
@@ -139,6 +171,7 @@ fn show(kind: Kind, host: &Entity<ModelHost>, cx: &mut App) -> Task<Option<Windo
         let view: gpui::AnyView = match kind {
             Kind::Main => cx.new(|cx| MainWindow::new(host, window, cx)).into(),
             Kind::Settings => cx.new(|cx| SettingsView::new(host, window, cx)).into(),
+            Kind::Credentials => cx.new(|cx| CredentialEditorView::new(host, window, cx)).into(),
         };
         cx.new(|cx| Root::new(view, window, cx))
     });

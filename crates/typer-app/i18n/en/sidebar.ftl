@@ -15,7 +15,6 @@ sidebar-row-needs-visit = · double-click to switch
 sidebar-row-pin = Pin
 sidebar-row-unpin = Unpin
 sidebar-row-credentials = Credentials
-sidebar-row-credentials-unavailable = Credentials are not available yet
 
 sidebar-empty-closed-title = No closed sessions
 sidebar-empty-open-title = No open sessions

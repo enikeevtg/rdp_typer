@@ -8,6 +8,7 @@ use gpui::{Context, Entity};
 use crate::host::ModelHost;
 
 pub mod chat;
+pub mod credentials;
 pub mod dialogs;
 pub mod main_window;
 pub mod settings;

@@ -10,7 +10,10 @@ use gpui::{
     Styled as _, Window, div, px,
 };
 use gpui_component::input::Escape;
+use typer_core::CredentialAuthenticationEvent;
 use typer_model::UiPrefs;
+
+use crate::windows;
 
 use crate::host::ModelHost;
 use crate::ui::chat::ChatView;
@@ -48,6 +51,17 @@ impl MainWindow {
         let focus = cx.focus_handle();
         // Поле ввода чата перехватит фокус само, когда понадобится.
         focus.focus(window, cx);
+        // Закрытие главного окна блокирует учётные данные и закрывает их редактор, как в Swift.
+        let release_host = host.clone();
+        cx.on_release(move |_, cx| {
+            release_host.update(cx, |host, cx| {
+                host.act(cx, |m| {
+                    m.lock_credentials(CredentialAuthenticationEvent::ApplicationOpen);
+                });
+            });
+            windows::close_credentials(cx);
+        })
+        .detach();
         Self {
             sidebar: cx.new(|cx| Sidebar::new(host.clone(), window, cx)),
             chat: cx.new(|cx| ChatView::new(host.clone(), window, cx)),

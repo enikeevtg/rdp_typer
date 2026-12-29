@@ -7,15 +7,15 @@
 //! в фокусе, остальные изменения идут без списка клиентов. Совпавшие сочетания
 //! и клиенты с повторным или пустым идентификатором не применяются.
 //!
-//! Раздел «Запрос Touch ID или пароля» (учётные данные) появится на этапе 5:
-//! место для него помечено в `render` (`CREDENTIAL_AUTHENTICATION_SLOT`).
+//! Раздел «Запрос Touch ID или пароля» (учётные данные) виден, только когда на
+//! этой ОС работают учётные данные.
 //!
 //! Начальный фокус, как `SettingsInitialFocus`: при открытии окна ни одно
 //! текстовое поле не выбрано (фокус у корня формы).
 
 mod chat_dialog;
 mod hotkey;
-mod widgets;
+pub(crate) mod widgets;
 
 use std::collections::HashSet;
 
@@ -28,7 +28,10 @@ use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{IconName, Sizable as _};
-use typer_core::{GlobalSettings, HotKey, HotKeyAction, Platform, RdpClient};
+use typer_core::{
+    CredentialAuthenticationMode, CredentialAuthenticationSettings, GlobalSettings, HotKey, HotKeyAction, Platform,
+    RdpClient,
+};
 use typer_model::{
     AppModel, CONFIRM_THRESHOLD_RANGE, CONFIRM_THRESHOLD_STEP, EditableClient, HISTORY_LIMIT_RANGE,
     INACTIVE_DAYS_RANGE, has_invalid_clients, step_in_range, validate_recorded_hot_key,
@@ -38,10 +41,6 @@ use typer_platform::{HotKeyError, LoginItemError};
 use crate::host::ModelHost;
 use crate::i18n::format_number;
 use crate::ui::{observe_host, theme};
-
-/// Место раздела «Запрос Touch ID или пароля macOS» (этап 5): между историей и
-/// автозапуском, как в Swift. Раздел скрыт, пока нет учётных данных.
-const CREDENTIAL_AUTHENTICATION_SLOT: bool = false;
 
 /// Ширина полей клиента и места под кнопку удаления справа от них, px.
 const INPUT_WIDTH: f32 = 280.0;
@@ -569,6 +568,84 @@ impl SettingsView {
         ]
     }
 
+    /// Строки раздела «Запрос Touch ID или пароля macOS»: события, «всегда» и «никогда».
+    fn credential_authentication_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let i18n = self.host.read(cx).i18n().clone();
+        let auth = self.draft.credential_authentication;
+        let events = auth.mode == CredentialAuthenticationMode::Events;
+        let minutes = u64::from(CredentialAuthenticationSettings::INACTIVITY_MINUTES);
+        let inactivity = i18n.tr_with("credentials-auth-inactivity", [("minutes", minutes.into())]);
+        vec![
+            widgets::switch_row_enabled(
+                "auth-opening",
+                i18n.tr("credentials-auth-opening"),
+                auth.after_opening,
+                events,
+                |this: &mut Self, value, window, cx| {
+                    this.update_draft(window, cx, |d| d.credential_authentication.after_opening = value);
+                },
+                cx,
+            )
+            .into_any_element(),
+            widgets::switch_row_enabled(
+                "auth-system-unlock",
+                i18n.tr("credentials-auth-system-unlock"),
+                auth.after_system_unlock,
+                events,
+                |this: &mut Self, value, window, cx| {
+                    this.update_draft(window, cx, |d| d.credential_authentication.after_system_unlock = value);
+                },
+                cx,
+            )
+            .into_any_element(),
+            widgets::switch_row_enabled(
+                "auth-inactivity",
+                inactivity,
+                auth.after_inactivity,
+                events,
+                |this: &mut Self, value, window, cx| {
+                    this.update_draft(window, cx, |d| d.credential_authentication.after_inactivity = value);
+                },
+                cx,
+            )
+            .into_any_element(),
+            widgets::switch_row_enabled(
+                "auth-always",
+                i18n.tr("credentials-auth-always"),
+                auth.mode == CredentialAuthenticationMode::Always,
+                auth.mode != CredentialAuthenticationMode::Never,
+                |this: &mut Self, value, window, cx| {
+                    this.update_draft(window, cx, |d| {
+                        d.credential_authentication.mode = if value {
+                            CredentialAuthenticationMode::Always
+                        } else {
+                            CredentialAuthenticationMode::Events
+                        };
+                    });
+                },
+                cx,
+            )
+            .into_any_element(),
+            widgets::switch_row_enabled(
+                "auth-never",
+                i18n.tr("credentials-auth-never"),
+                auth.mode == CredentialAuthenticationMode::Never,
+                auth.mode != CredentialAuthenticationMode::Always,
+                |this: &mut Self, value, window, cx| {
+                    this.update_draft(window, cx, |d| {
+                        d.credential_authentication.mode = if value {
+                            CredentialAuthenticationMode::Never
+                        } else {
+                            CredentialAuthenticationMode::Events
+                        };
+                    });
+                },
+                cx,
+            )
+            .into_any_element(),
+        ]
+    }
+
     fn login_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let host = self.host.read(cx);
         let i18n = host.i18n().clone();
@@ -672,6 +749,7 @@ impl Render for SettingsView {
         let host = self.host.read(cx);
         let i18n = host.i18n().clone();
         let capabilities = host.model().capabilities();
+        let host_credentials = host.model().credentials_available();
 
         let invalid_clients =
             has_invalid_clients(&self.clients.iter().map(|c| c.editable(cx).result()).collect::<Vec<_>>());
@@ -730,9 +808,12 @@ impl Render for SettingsView {
             .child(widgets::section_title(i18n.tr("settings-history-title"), cx))
             .child(widgets::card(self.history_rows(cx), cx));
 
-        // Запрос Touch ID или пароля (этап 5): раздел будет здесь.
-        if CREDENTIAL_AUTHENTICATION_SLOT {
-            // form = form.child(self.credential_authentication_section(cx));
+        // Запрос Touch ID или пароля: между историей и автозапуском, как в Swift.
+        if host_credentials {
+            form = form
+                .child(widgets::section_title(i18n.tr("credentials-auth-title"), cx))
+                .child(widgets::card(self.credential_authentication_rows(cx), cx))
+                .child(widgets::footer(i18n.tr("credentials-auth-footer"), cx));
         }
 
         // Автозапуск и разрешения.

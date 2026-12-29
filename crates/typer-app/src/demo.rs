@@ -10,11 +10,12 @@ use std::time::Duration;
 use gpui::{App, Entity, WindowHandle};
 use gpui_component::Root;
 use tempfile::TempDir;
-use typer_core::{SessionWindow, WINDOWS_APP_CLIENT_ID, WindowRef};
+use typer_core::{CredentialSession, SessionWindow, WINDOWS_APP_CLIENT_ID, WindowRef};
+use typer_model::{CredentialAccessState, UnlockStart};
 use typer_platform::fakes::Fakes;
-use typer_platform::{TypingOutcome, Typist as _};
+use typer_platform::{AuthOutcome, TypingOutcome, Typist as _};
 
-use crate::host::ModelHost;
+use crate::host::{KeyPlace, KeySlot, ModelHost};
 use crate::launch::{DEMO_OPEN_ENV, DemoOpen, Launch};
 use crate::ui::{dialogs, settings};
 use crate::windows;
@@ -40,6 +41,9 @@ const OPEN_SESSIONS: [&str; 2] = ["Сервер 1", "Сервер 2"];
 /// Шагов в «наборе» фейкового набирающего и пауза между ними.
 const DEMO_TYPING_STEPS: usize = 12;
 const DEMO_TYPING_PAUSE: Duration = Duration::from_millis(250);
+/// Как часто демо смотрит, не просят ли подтверждение, и сколько «думает» перед согласием.
+const DEMO_AUTH_POLL: Duration = Duration::from_millis(100);
+const DEMO_AUTH_PAUSE: Duration = Duration::from_millis(400);
 
 /// Собирает демо: временная папка, фейки, окна сессий, имитация набора.
 pub fn prepare() -> Launch {
@@ -59,11 +63,13 @@ pub fn prepare() -> Launch {
         .collect();
     fakes.windows.open(sessions);
     spawn_typing_driver(&fakes);
+    spawn_auth_driver(&fakes);
 
     Launch {
         backend: fakes.backend.clone(),
         directory: dir.path().to_path_buf(),
         temp: Some(dir),
+        system_events: fakes.system_events.clone(),
     }
 }
 
@@ -90,6 +96,24 @@ fn spawn_typing_driver(fakes: &Fakes) {
     });
 }
 
+/// Фейковое подтверждение доступа само не отвечает: «пользователь» соглашается
+/// через короткую паузу, как после Touch ID.
+fn spawn_auth_driver(fakes: &Fakes) {
+    let auth = Arc::clone(&fakes.user_auth);
+    thread::spawn(move || {
+        let mut answered = 0;
+        loop {
+            thread::sleep(DEMO_AUTH_POLL);
+            let asked = auth.reasons().len();
+            if asked > answered {
+                thread::sleep(DEMO_AUTH_PAUSE);
+                answered = asked;
+                auth.finish(Ok(AuthOutcome::Granted));
+            }
+        }
+    });
+}
+
 /// Поверхность из `RDP_TYPER_DEMO_OPEN`, если она задана и распознана.
 pub fn requested_surface() -> Option<DemoOpen> {
     std::env::var(DEMO_OPEN_ENV).ok().as_deref().and_then(DemoOpen::parse)
@@ -99,6 +123,10 @@ pub fn requested_surface() -> Option<DemoOpen> {
 pub fn open_surface(open: DemoOpen, host: &Entity<ModelHost>, main: WindowHandle<Root>, cx: &mut App) {
     if open == DemoOpen::Settings {
         windows::open_settings(host, cx).detach();
+        return;
+    }
+    if matches!(open, DemoOpen::Credentials | DemoOpen::CredentialsMenu) {
+        open_credentials_surface(open, host, cx);
         return;
     }
     // Чат с открытым окном сессии и историей: «Сервер 1» из фикстуры.
@@ -127,7 +155,7 @@ pub fn open_surface(open: DemoOpen, host: &Entity<ModelHost>, main: WindowHandle
                     );
                     model.send(chat_id, false);
                 }
-                DemoOpen::Settings | DemoOpen::ChatSettings => {}
+                DemoOpen::Settings | DemoOpen::ChatSettings | DemoOpen::Credentials | DemoOpen::CredentialsMenu => {}
             }
         });
     });
@@ -138,8 +166,50 @@ pub fn open_surface(open: DemoOpen, host: &Entity<ModelHost>, main: WindowHandle
             let on_jump: dialogs::JumpToMessage = std::rc::Rc::new(|_, _, _| {});
             dialogs::open_pinned_list(&host, chat_id, on_jump, window, cx);
         }
-        DemoOpen::Settings | DemoOpen::Confirm => {}
+        DemoOpen::Settings | DemoOpen::Confirm | DemoOpen::Credentials | DemoOpen::CredentialsMenu => {}
     });
+}
+
+/// Редактор записей или меню ключа для сессии, у которой есть записи.
+fn open_credentials_surface(open: DemoOpen, host: &Entity<ModelHost>, cx: &mut App) {
+    let target = {
+        let model = host.read(cx).model();
+        model
+            .rows()
+            .iter()
+            .map(|row| (row, CredentialSession::of_chat(&row.chat)))
+            .find(|(row, session)| row.session.is_some() && model.credential_count(session) > 0)
+            .map(|(row, session)| (row.id(), session))
+    };
+    let Some((chat_id, session)) = target else { return };
+    let started = host.update(cx, |host, cx| {
+        if open == DemoOpen::CredentialsMenu {
+            host.wait_for_menu(KeySlot {
+                chat_id,
+                place: KeyPlace::Header,
+            });
+        }
+        host.act(cx, |model| {
+            model.select(Some(chat_id));
+            model.unlock_credentials()
+        })
+    });
+    if open != DemoOpen::Credentials || started == UnlockStart::Unavailable {
+        return;
+    }
+    // Подтверждение приходит через паузу: ждём доступ и открываем редактор.
+    let host = host.clone();
+    cx.spawn(async move |cx| {
+        for _ in 0..50 {
+            cx.background_executor().timer(Duration::from_millis(100)).await;
+            let unlocked = cx.update(|cx| host.read(cx).model().credential_access() == CredentialAccessState::Unlocked);
+            if unlocked {
+                cx.update(|cx| host.update(cx, |host, cx| host.act(cx, |m| m.open_credential_editor(&session))));
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 fn parse_key(hex: &str) -> Option<[u8; 32]> {

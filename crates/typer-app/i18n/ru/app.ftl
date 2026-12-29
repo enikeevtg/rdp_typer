@@ -46,3 +46,4 @@ storage-issue-write = Не удалось сохранить «{ $file }». { $m
 # Отметка в истории и запрос подтверждения доступа к учётным данным.
 credential-entered = Введены учётные данные «{ $name }»
 credential-auth-reason = Открыть учётные данные RDP Typer
+window-credentials-title = Учётные данные — { $title }

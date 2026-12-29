@@ -45,3 +45,4 @@ storage-issue-write = Could not save “{ $file }”. { $message }
 # History mark and the access confirmation prompt for credentials.
 credential-entered = Entered credentials “{ $name }”
 credential-auth-reason = Open RDP Typer credentials
+window-credentials-title = Credentials — { $title }

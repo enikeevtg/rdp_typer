@@ -25,7 +25,7 @@
 )]
 
 mod icons;
-mod localize;
+pub(crate) mod localize;
 mod rows;
 pub mod texts;
 
@@ -51,8 +51,9 @@ use typer_model::{
 };
 use uuid::Uuid;
 
-use crate::host::ModelHost;
+use crate::host::{KeyPlace, ModelHost};
 use crate::i18n::I18n;
+use crate::ui::credentials::CredentialKey;
 use crate::ui::dialogs::JumpToMessage;
 use crate::ui::theme::{self, Tone};
 use crate::ui::{dialogs, observe_host, settings};
@@ -87,6 +88,8 @@ pub struct ChatView {
     list: ListState,
     /// Чат, который сейчас показан.
     chat_id: Option<Uuid>,
+    /// Кнопка с ключом в шапке.
+    key: Entity<CredentialKey>,
     history: Option<HistoryView>,
     /// Часовой пояс последней отрисовки (по нему же раскладка по дням).
     offset: FixedOffset,
@@ -113,9 +116,11 @@ impl ChatView {
         let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _window, cx| {
             this.on_input_event(event, cx);
         });
+        let key = cx.new(|cx| CredentialKey::new(host.clone(), Uuid::nil(), KeyPlace::Header, HEADER_BUTTON, cx));
         Self {
             host,
             input,
+            key,
             list: ListState::new(0, ListAlignment::Bottom, px(600.0)),
             chat_id: None,
             history: None,
@@ -418,6 +423,7 @@ impl Render for ChatView {
                 )
                 .into_any_element();
         };
+        self.key.update(cx, |key, cx| key.set_chat(chat_id, cx));
         let model = self.host.read(cx).model();
         let header = model.header(chat_id);
         let input = model.input(chat_id);
@@ -516,7 +522,9 @@ impl ChatView {
                         },
                         cx,
                     ))
-                    // Здесь будет кнопка учётных данных (этап 5).
+                    .when(self.host.read(cx).model().credentials_available(), |d| {
+                        d.child(self.key.clone())
+                    })
                     .child(icon_button(
                         "chat-settings",
                         icons::SLIDERS,

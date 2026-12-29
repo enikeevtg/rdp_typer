@@ -11,7 +11,8 @@ use crate::error::{
 };
 use crate::services::{
     AppInfo, AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem,
-    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
+    Notify, PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, SystemEvents, UserAuth,
+    WindowService,
 };
 use crate::typing::{TypingHandle, TypingOutcome, TypingProgress, TypingRequest, Typist};
 use typer_core::{HotKeyAction, HotKeyBindings, RdpClient, SessionWindow, WindowRef};
@@ -34,6 +35,7 @@ pub struct Fakes {
     pub permissions: Arc<FakePermissions>,
     pub login_item: Arc<FakeLoginItem>,
     pub status: Arc<FakeStatus>,
+    pub system_events: Arc<FakeSystemEvents>,
 }
 
 impl Fakes {
@@ -49,6 +51,7 @@ impl Fakes {
         let permissions = Arc::new(FakePermissions::new());
         let login_item = Arc::new(FakeLoginItem::default());
         let status = Arc::new(FakeStatus::default());
+        let system_events = Arc::new(FakeSystemEvents::default());
         let backend = Backend {
             capabilities: Capabilities {
                 windows: true,
@@ -89,6 +92,7 @@ impl Fakes {
             permissions,
             login_item,
             status,
+            system_events,
         }
     }
 }
@@ -583,6 +587,25 @@ impl StatusIndicator for FakeStatus {
     }
     fn show_idle(&self) {
         lock(&self.0).idle_count += 1;
+    }
+}
+
+#[derive(Default)]
+pub struct FakeSystemEvents(Mutex<Option<Notify>>);
+
+impl FakeSystemEvents {
+    /// Экран заблокирован.
+    pub fn lock_session(&self) {
+        let handler = lock(&self.0).clone();
+        if let Some(handler) = handler {
+            handler();
+        }
+    }
+}
+
+impl SystemEvents for FakeSystemEvents {
+    fn set_on_session_lock(&self, handler: Notify) {
+        *lock(&self.0) = Some(handler);
     }
 }
 

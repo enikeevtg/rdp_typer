@@ -7,10 +7,12 @@
 
 mod icons;
 
+use std::collections::HashMap;
+
 use gpui::{
-    App, ClickEvent, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    px,
+    App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use gpui_component::button::ButtonVariant;
 use gpui_component::dialog::AlertDialog;
@@ -21,7 +23,8 @@ use typer_core::CredentialSession;
 use typer_model::{SidebarEmpty, SidebarFilter, SidebarRow, SidebarView, WindowStatus};
 use uuid::Uuid;
 
-use crate::host::ModelHost;
+use crate::host::{KeyPlace, ModelHost};
+use crate::ui::credentials::CredentialKey;
 use crate::ui::{settings, theme};
 
 /// Высота кнопки-значка.
@@ -38,6 +41,8 @@ enum Destructive {
 pub struct Sidebar {
     host: Entity<ModelHost>,
     focus: FocusHandle,
+    /// Кнопки с ключом по чатам: меню хранит свои состояния в сущностях.
+    keys: HashMap<Uuid, Entity<CredentialKey>>,
 }
 
 impl Sidebar {
@@ -52,7 +57,17 @@ impl Sidebar {
         Self {
             host,
             focus: cx.focus_handle(),
+            keys: HashMap::new(),
         }
+    }
+
+    /// Кнопка с ключом строки; создаётся при первом показе.
+    fn key(&mut self, chat_id: Uuid, cx: &mut Context<Self>) -> Entity<CredentialKey> {
+        let host = self.host.clone();
+        self.keys
+            .entry(chat_id)
+            .or_insert_with(|| cx.new(|cx| CredentialKey::new(host, chat_id, KeyPlace::Sidebar, ICON_BUTTON, cx)))
+            .clone()
     }
 
     fn reconcile_selection(&mut self, cx: &mut Context<Self>) {
@@ -220,14 +235,17 @@ impl Sidebar {
         )
     }
 
-    fn list(&self, view: &SidebarView, cx: &mut Context<Self>) -> impl IntoElement {
-        let host = self.host.read(cx);
-        let credentials_slot = host.model().capabilities().secret_key_store;
+    fn list(&mut self, view: &SidebarView, cx: &mut Context<Self>) -> impl IntoElement {
+        // Ключ есть, только когда на этой ОС работают учётные данные.
+        let available = self.host.read(cx).model().credentials_available();
         let rows: Vec<_> = view
             .rows
             .iter()
             .enumerate()
-            .map(|(ix, row)| self.row(ix, row, credentials_slot, cx).into_any_element())
+            .map(|(ix, row)| {
+                let key = available.then(|| self.key(row.chat_id, cx));
+                self.row(ix, row, key, cx).into_any_element()
+            })
             .collect();
         div()
             .id("sidebar-list")
@@ -242,7 +260,13 @@ impl Sidebar {
     }
 
     #[allow(clippy::too_many_lines)] // разметка строки целиком
-    fn row(&self, ix: usize, row: &SidebarRow, credentials_slot: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn row(
+        &self,
+        ix: usize,
+        row: &SidebarRow,
+        key: Option<Entity<CredentialKey>>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let i18n = self.host.read(cx).i18n().clone();
         let id = row.chat_id;
         let dimmed = !row.active;
@@ -313,22 +337,13 @@ impl Sidebar {
         if row.selected {
             container = container.bg(theme::selected_background(cx));
         }
-        if credentials_slot {
+        if let Some(key) = key {
+            // Нажатие на ключ не выбирает строку и не открывает сессию.
             container = container.child(
                 div()
-                    .id(ElementId::from(("sidebar-credentials", ix)))
                     .flex_none()
-                    .size(px(ICON_BUTTON))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(0.4)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .tooltip({
-                        let tip = SharedString::from(i18n.tr("sidebar-row-credentials-unavailable"));
-                        move |window, cx| Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .child(icons::key().size_4().text_color(secondary)),
+                    .child(key),
             );
         }
         let host = self.host.clone();
@@ -525,7 +540,6 @@ fn row_menu(
         info.can_clear_history,
         Destructive::History,
     ));
-    // Учётные данные — этап 5: пока записей нет, пункт недоступен.
     menu = menu.item(destructive(
         "sidebar-menu-delete-credentials",
         info.can_delete_credentials,
@@ -600,9 +614,7 @@ fn confirm_destructive(host: &Entity<ModelHost>, id: Uuid, kind: Destructive, wi
                 host.update(cx, |h, cx| {
                     h.act(cx, |m| match kind {
                         Destructive::History => m.clear_history(id, &session),
-                        Destructive::Credentials => {
-                            // Этап 5: удаление учётных данных появится в модели.
-                        }
+                        Destructive::Credentials => m.delete_credentials(id, &session, count),
                         Destructive::Chat => m.delete_chat(id, Some(&session), Some(count)),
                     });
                 });

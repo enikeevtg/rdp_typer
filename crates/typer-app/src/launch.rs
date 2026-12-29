@@ -1,9 +1,10 @@
 //! Откуда брать бэкенд и папку данных: настоящие, из `RDP_TYPER_DATA_DIR` или демо.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use tempfile::TempDir;
-use typer_platform::Backend;
+use typer_platform::{Backend, SystemEvents};
 
 use crate::demo;
 
@@ -22,6 +23,8 @@ pub enum DemoOpen {
     ChatSettings,
     Pinned,
     Confirm,
+    Credentials,
+    CredentialsMenu,
 }
 
 impl DemoOpen {
@@ -31,6 +34,8 @@ impl DemoOpen {
             "chat-settings" => Some(Self::ChatSettings),
             "pinned" => Some(Self::Pinned),
             "confirm" => Some(Self::Confirm),
+            "credentials" => Some(Self::Credentials),
+            "credentials-menu" => Some(Self::CredentialsMenu),
             _ => None,
         }
     }
@@ -89,6 +94,8 @@ pub struct Launch {
     pub directory: PathBuf,
     /// Временная папка демо: живёт, пока жив `Launch`.
     pub temp: Option<TempDir>,
+    /// Блокировка экрана и смена пользователя.
+    pub system_events: Arc<dyn SystemEvents>,
 }
 
 impl Launch {
@@ -110,6 +117,7 @@ impl Launch {
             backend: real_backend(),
             directory,
             temp: None,
+            system_events: real_system_events(),
         }
     }
 }
@@ -123,6 +131,13 @@ fn real_backend() -> Backend {
     return typer_linux::backend();
 }
 
+fn real_system_events() -> Arc<dyn SystemEvents> {
+    #[cfg(target_os = "macos")]
+    return typer_macos::system_events();
+    #[cfg(not(target_os = "macos"))]
+    return Arc::new(typer_platform::unsupported::UnsupportedSystemEvents);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +148,8 @@ mod tests {
         assert_eq!(DemoOpen::parse("chat-settings"), Some(DemoOpen::ChatSettings));
         assert_eq!(DemoOpen::parse(" pinned "), Some(DemoOpen::Pinned));
         assert_eq!(DemoOpen::parse("confirm"), Some(DemoOpen::Confirm));
+        assert_eq!(DemoOpen::parse("credentials"), Some(DemoOpen::Credentials));
+        assert_eq!(DemoOpen::parse("credentials-menu"), Some(DemoOpen::CredentialsMenu));
         assert_eq!(DemoOpen::parse("x"), None);
     }
 

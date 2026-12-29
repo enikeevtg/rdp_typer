@@ -24,6 +24,7 @@ pub mod login_item;
 pub mod permissions;
 pub mod secrets;
 pub mod status;
+pub mod system_events;
 pub mod typist;
 pub mod windows;
 
@@ -60,4 +61,9 @@ pub fn backend() -> Backend {
         status: Arc::new(status::MacStatus::new()),
         launcher: Arc::new(launcher::MacLauncher::new()),
     }
+}
+
+/// Блокировка экрана и смена пользователя. Не входит в [`Backend`]: нужна только приложению.
+pub fn system_events() -> Arc<dyn typer_platform::SystemEvents> {
+    Arc::new(system_events::MacSystemEvents::new())
 }

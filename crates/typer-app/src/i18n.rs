@@ -10,19 +10,21 @@ use unic_langid::LanguageIdentifier;
 
 /// Ресурсы Fluent по владельцам. Чтобы добавить ключ, правьте файл своего экрана
 /// в обоих языках; новый файл подключается здесь.
-const RU_FTL: [&str; 5] = [
+const RU_FTL: [&str; 6] = [
     include_str!("../i18n/ru/app.ftl"),
     include_str!("../i18n/ru/sidebar.ftl"),
     include_str!("../i18n/ru/chat.ftl"),
     include_str!("../i18n/ru/settings.ftl"),
     include_str!("../i18n/ru/dialogs.ftl"),
+    include_str!("../i18n/ru/credentials.ftl"),
 ];
-const EN_FTL: [&str; 5] = [
+const EN_FTL: [&str; 6] = [
     include_str!("../i18n/en/app.ftl"),
     include_str!("../i18n/en/sidebar.ftl"),
     include_str!("../i18n/en/chat.ftl"),
     include_str!("../i18n/en/settings.ftl"),
     include_str!("../i18n/en/dialogs.ftl"),
+    include_str!("../i18n/en/credentials.ftl"),
 ];
 
 /// Имя переменной окружения, которая задаёт язык (`ru` или `en`).

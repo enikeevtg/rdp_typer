@@ -197,3 +197,12 @@ pub trait StatusIndicator: Send + Sync {
     fn show_progress(&self, typed: usize, total: usize);
     fn show_idle(&self);
 }
+
+/// События ОС вне окон приложения. Живёт отдельно от [`crate::Backend`]: модель
+/// о них не знает, приложение само решает, что с ними делать.
+pub trait SystemEvents: Send + Sync {
+    /// Экран заблокирован или сменился активный пользователь: учётные данные
+    /// надо закрыть. Заменяет прежний обработчик. Регистрация может идти с
+    /// любого потока; `handler` зовётся на любом потоке.
+    fn set_on_session_lock(&self, handler: Notify);
+}

@@ -15,7 +15,6 @@ sidebar-row-needs-visit = · двойной клик для перехода
 sidebar-row-pin = Закрепить
 sidebar-row-unpin = Открепить
 sidebar-row-credentials = Учётные данные
-sidebar-row-credentials-unavailable = Учётные данные пока недоступны
 
 sidebar-empty-closed-title = Нет закрытых сессий
 sidebar-empty-open-title = Нет открытых сессий

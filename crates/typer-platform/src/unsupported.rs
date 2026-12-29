@@ -10,7 +10,7 @@ use crate::error::{
 };
 use crate::services::{
     AuthOutcome, Callback, Clipboard, ConnectionLauncher, HotKeys, KeyboardMode, KeyboardModeKind, LoginItem, Notify,
-    PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, UserAuth, WindowService,
+    PermissionState, Permissions, SecretKeyStore, StatusIndicator, StatusLabels, SystemEvents, UserAuth, WindowService,
 };
 use crate::typing::{TypingError, TypingHandle, TypingOutcome, TypingProgress, TypingRequest, Typist};
 use typer_core::{HotKeyAction, HotKeyBindings, RdpClient, SessionWindow, WindowRef};
@@ -169,4 +169,10 @@ impl StatusIndicator for UnsupportedStatus {
     fn set_on_stop(&self, _handler: Notify) {}
     fn show_progress(&self, _typed: usize, _total: usize) {}
     fn show_idle(&self) {}
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnsupportedSystemEvents;
+impl SystemEvents for UnsupportedSystemEvents {
+    fn set_on_session_lock(&self, _handler: Notify) {}
 }
