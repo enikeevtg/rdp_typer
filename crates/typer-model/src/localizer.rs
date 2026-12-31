@@ -38,6 +38,9 @@ impl Localizer for RussianReasons {
             TypingError::ClientNotFrontmost => "Окно клиента не впереди".to_owned(),
             TypingError::KeyboardModeFailed => "Не удалось переключить режим клавиатуры".to_owned(),
             TypingError::EventCreationFailed => "Не удалось создать источник событий клавиатуры".to_owned(),
+            TypingError::TargetElevated => {
+                "Окно клиента запущено от администратора: запустите RDP Typer с теми же правами".to_owned()
+            }
             TypingError::Unsupported => "Набор не поддерживается на этой ОС".to_owned(),
             TypingError::Other(message) => message.clone(),
         }

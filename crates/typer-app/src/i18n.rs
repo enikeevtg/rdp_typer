@@ -196,6 +196,7 @@ impl Localizer for FluentLocalizer {
             TypingError::ClientNotFrontmost => "typing-error-client-not-frontmost",
             TypingError::KeyboardModeFailed => "typing-error-keyboard-mode-failed",
             TypingError::EventCreationFailed => "typing-error-event-creation-failed",
+            TypingError::TargetElevated => "typing-error-target-elevated",
             TypingError::Unsupported => "typing-error-unsupported",
             TypingError::Other(message) => {
                 return self
@@ -308,6 +309,7 @@ mod tests {
             TypingError::ClientNotFrontmost,
             TypingError::KeyboardModeFailed,
             TypingError::EventCreationFailed,
+            TypingError::TargetElevated,
             TypingError::Unsupported,
             TypingError::Other("что-то".to_owned()),
         ] {

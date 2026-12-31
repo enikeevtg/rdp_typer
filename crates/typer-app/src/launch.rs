@@ -134,7 +134,9 @@ fn real_backend() -> Backend {
 fn real_system_events() -> Arc<dyn SystemEvents> {
     #[cfg(target_os = "macos")]
     return typer_macos::system_events();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return typer_windows::system_events();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     return Arc::new(typer_platform::unsupported::UnsupportedSystemEvents);
 }
 

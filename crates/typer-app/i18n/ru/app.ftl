@@ -28,6 +28,7 @@ typing-error-permission-denied = Нет разрешения на отправк
 typing-error-client-not-frontmost = Окно клиента не впереди
 typing-error-keyboard-mode-failed = Не удалось переключить режим клавиатуры
 typing-error-event-creation-failed = Не удалось создать источник событий клавиатуры
+typing-error-target-elevated = Окно клиента запущено от администратора: запустите RDP Typer с теми же правами
 typing-error-unsupported = Набор не поддерживается на этой ОС
 typing-error-other = { $message }
 

@@ -28,6 +28,7 @@ typing-error-permission-denied = No permission to send keystrokes (Accessibility
 typing-error-client-not-frontmost = The client window is not in front
 typing-error-keyboard-mode-failed = Could not switch the keyboard mode
 typing-error-event-creation-failed = Could not create a keyboard event source
+typing-error-target-elevated = The client window runs as administrator: start RDP Typer with the same rights
 typing-error-unsupported = Typing is not supported on this OS
 typing-error-other = { $message }
 
